@@ -1,0 +1,24 @@
+# Dependencies and Expo output
+node_modules/
+.expo/
+dist/
+web-build/
+coverage/
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+
+# Native build output
+android/
+ios/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
