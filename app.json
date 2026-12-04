@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "R8IT",
+    "slug": "r8it",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "backgroundColor": "#07182B"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.andojga.r8it"
+    },
+    "android": {
+      "package": "com.andojga.r8it",
+      "edgeToEdgeEnabled": true
+    },
+    "plugins": [
+      "expo-font"
+    ]
+  }
+}

@@ -15,6 +15,12 @@
 - Pin direct dependency versions; do not use floating `latest` versions. Update the lockfile only as part of an intentional dependency change.
 - Check the installed Node.js version against Expo SDK 58's minimum before diagnosing install or tooling issues.
 
+## Design system
+- Shared colors, type sizes, spacing, and corner radii live in `src/theme.ts`; import these tokens instead of adding one-off values for common UI.
+- Current palette: premium midnight blue `#060E1A` backgrounds, champagne accent `#D8BE83`, silver-blue secondary tones, and warm ivory text. Keep the 13 semantic color tokens in `src/theme.ts` and use them instead of one-off values for common UI.
+- The type system includes both font sets: Bebas Neue, DM Sans, Space Mono, Playfair Display, Roboto Condensed, Lora, Sora, Manrope, IBM Plex Mono, and Source Serif 4. Assign a clear role to each in `src/theme.ts`. Keep the four navigation icons compact, simple, and consistent.
+- Keep navigation icon-only with Home, Search, Calendar, and Profile. Use safe-area insets so it stays above Android's system navigation buttons.
+
 ## Credentials and data
 - Never commit `.env`, API tokens, service account keys, or other credentials.
 - Read client-side Expo environment variables only through the `EXPO_PUBLIC_` prefix, and assume those values are visible in the built app.
@@ -37,4 +43,5 @@
 ## Working in this repository
 - Read this guide and inspect the existing code before making changes; preserve established patterns unless there is a clear reason to change them.
 - Keep changes focused on the requested feature and explain any assumption that changes product behavior.
+- After each requested change is finished, remind the user to commit it before starting the next change.
 - Do not commit or push changes unless the user explicitly asks.
