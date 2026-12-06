@@ -138,12 +138,6 @@ export async function searchTitles(query: string) {
     .filter((item) => item.media_type === 'person' ? Boolean(item.profile_path) : Boolean(item.poster_path));
 }
 
-export async function loadTrending() {
-  const response = await get<ResultPage>('/trending/all/week', { language: 'en-US', page: '1' });
-  return response.results
-    .filter((item) => item.media_type === 'person' ? Boolean(item.profile_path) : Boolean(item.poster_path));
-}
-
 export async function loadDetails(item: SearchItem) {
   const append = item.media_type === 'person' ? 'combined_credits,images' : 'credits,images';
   const details = await get<Details>(`/${item.media_type}/${item.id}`, {
@@ -241,34 +235,45 @@ export function creditToSearchItem(credit: Credit): SearchItem {
   };
 }
 
-function dedupeCreditsByMedia(credits: Credit[]) {
-  const seen = new Set<string>();
-  return credits.filter((credit) => {
-    const mediaType = credit.media_type ?? (credit.title ? 'movie' : 'tv');
-    const key = `${mediaType}-${credit.id}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
+export type PersonCreditItem = {
+  item: SearchItem;
+  roles: string[];
+};
+
+/** Combines everything a person worked on (cast + crew) and sorts highest to lowest rating. */
+export function getPersonAllCredits(details: Details): PersonCreditItem[] {
+  const combined = [...(details.combined_credits?.cast ?? []), ...(details.combined_credits?.crew ?? [])]
+    .filter((entry) => Boolean(entry.poster_path));
+
+  const byMediaKey = new Map<string, { credit: Credit; roles: string[] }>();
+  combined.forEach((credit) => {
+    const item = creditToSearchItem(credit);
+    if (item.media_type === 'person') return;
+    const key = `${item.media_type}-${item.id}`;
+    const role = credit.character || credit.job || '';
+    const existing = byMediaKey.get(key);
+    if (existing) {
+      if (role && !existing.roles.includes(role)) existing.roles.push(role);
+      if ((credit.vote_average ?? 0) > (existing.credit.vote_average ?? 0)) {
+        existing.credit = credit;
+      }
+    } else {
+      byMediaKey.set(key, { credit, roles: role ? [role] : [] });
+    }
   });
-}
 
-function sortCreditsByDate(credits: Credit[]) {
-  return [...credits].sort((a, b) => {
-    const dateA = a.release_date ?? a.first_air_date ?? '';
-    const dateB = b.release_date ?? b.first_air_date ?? '';
-    return dateB.localeCompare(dateA);
-  });
-}
-
-export function getPersonActingCredits(details: Details) {
-  const cast = (details.combined_credits?.cast ?? []).filter((entry) => Boolean(entry.poster_path));
-  return sortCreditsByDate(dedupeCreditsByMedia(cast));
-}
-
-export function getPersonDirectedCredits(details: Details) {
-  const directed = (details.combined_credits?.crew ?? [])
-    .filter((entry) => entry.job === 'Director' && Boolean(entry.poster_path));
-  return sortCreditsByDate(dedupeCreditsByMedia(directed));
+  return Array.from(byMediaKey.values())
+    .sort((a, b) => {
+      const ratingDiff = (b.credit.vote_average ?? 0) - (a.credit.vote_average ?? 0);
+      if (ratingDiff !== 0) return ratingDiff;
+      const dateA = a.credit.release_date ?? a.credit.first_air_date ?? '';
+      const dateB = b.credit.release_date ?? b.credit.first_air_date ?? '';
+      return dateB.localeCompare(dateA);
+    })
+    .map(({ credit, roles }) => ({
+      item: creditToSearchItem(credit),
+      roles,
+    }));
 }
 
 export function getTitleDirectors(details: Details): Credit[] {

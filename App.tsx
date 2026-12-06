@@ -69,6 +69,7 @@ export default function App() {
   const [pageWidth, setPageWidth] = useState(0);
   const [subscreenOpen, setSubscreenOpen] = useState(false);
   const [carouselInteracting, setCarouselInteracting] = useState(false);
+  const [searchResetNonce, setSearchResetNonce] = useState(0);
   const pagerRef = useRef<ScrollViewInstance | null>(null);
   const [fontsLoaded] = useFonts({
     R8ITBebas: BebasNeue_400Regular,
@@ -96,6 +97,10 @@ export default function App() {
   }, [selected, subscreenOpen]);
 
   const selectPage = (page: Page) => {
+    if (page === 'Search' && selected === 'Search') {
+      setSearchResetNonce((count) => count + 1);
+      return;
+    }
     setSelected(page);
     if (pageWidth > 0) {
       pagerRef.current?.scrollTo({ x: pageWidth * pages.findIndex((entry) => entry.name === page), animated: true });
@@ -131,6 +136,7 @@ export default function App() {
                   {page.name === 'Search' ? (
                     <SearchPage
                       isActive={selected === 'Search'}
+                      resetTrigger={searchResetNonce}
                       onSubscreenChange={setSubscreenOpen}
                       onCarouselInteracting={setCarouselInteracting}
                     />

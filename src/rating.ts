@@ -59,7 +59,8 @@ export function createInitialTraits(isComedy: boolean, existing?: TraitScores): 
 }
 
 export function clampTrait(value: number): number {
-  return Math.max(0, Math.min(10, Math.round(value)));
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(10, Math.round(value * 100) / 100));
 }
 
 /** Computes the weighted score out of 100 from 0-10 trait values. */
@@ -69,11 +70,15 @@ export function computeWeightedScore(isComedy: boolean, traits: TraitScores): nu
     const value = clampTrait(traits[trait.key] ?? 0);
     return sum + value * trait.weight;
   }, 0);
-  return Math.round(weightedOutOfTen * 10);
+  return Math.round(weightedOutOfTen * 100) / 10;
 }
 
 export function movieRatingKey(movieId: number) {
   return `movie-${movieId}`;
+}
+
+export function showRatingKey(showId: number) {
+  return `tv-${showId}`;
 }
 
 export function episodeRatingKey(showId: number, seasonNumber: number, episodeNumber: number) {

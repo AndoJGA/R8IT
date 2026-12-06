@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  clampTrait,
   computeWeightedScore,
   createInitialTraits,
   getTraitDefinitions,
@@ -32,16 +43,43 @@ type RatingModalProps = {
   onSave: (entry: RatingEntry) => void;
 };
 
-const SCORE_STEPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+function sanitizeDecimalInput(raw: string): string {
+  const normalized = raw.replace(',', '.');
+  let seenDot = false;
+  let out = '';
+  for (const ch of normalized) {
+    if (ch >= '0' && ch <= '9') {
+      out += ch;
+    } else if (ch === '.' && !seenDot) {
+      seenDot = true;
+      out += out.length === 0 ? '0.' : '.';
+    }
+  }
+  return out;
+}
+
+function buildDrafts(isComedy: boolean, scores: TraitScores): Partial<Record<TraitKey, string>> {
+  const drafts: Partial<Record<TraitKey, string>> = {};
+  getTraitDefinitions(isComedy).forEach((trait) => {
+    const val = scores[trait.key] ?? 7;
+    drafts[trait.key] = String(val);
+  });
+  return drafts;
+}
 
 export default function RatingModal({ target, existing, onClose, onSave }: RatingModalProps) {
   const isComedy = isComedyGenre(target?.genres);
   const [traits, setTraits] = useState<TraitScores>(() => createInitialTraits(isComedy, existing?.traits));
+  const [drafts, setDrafts] = useState<Partial<Record<TraitKey, string>>>(() =>
+    buildDrafts(isComedy, createInitialTraits(isComedy, existing?.traits)),
+  );
 
   useEffect(() => {
     if (!target) return;
     const comedy = isComedyGenre(target.genres);
-    setTraits(createInitialTraits(comedy, existing?.traits));
+    const initial = createInitialTraits(comedy, existing?.traits);
+    setTraits(initial);
+    setDrafts(buildDrafts(comedy, initial));
   }, [target, existing]);
 
   if (!target) return null;
@@ -49,11 +87,31 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
   const definitions = getTraitDefinitions(isComedy);
   const totalScore = computeWeightedScore(isComedy, traits);
 
-  const setTrait = (key: TraitKey, value: number) => {
-    setTraits((prev) => ({ ...prev, [key]: value }));
+  const handleChangeDraft = (key: TraitKey, raw: string) => {
+    const clean = sanitizeDecimalInput(raw);
+    setDrafts((prev) => ({ ...prev, [key]: clean }));
+    if (clean === '' || clean === '.') {
+      setTraits((prev) => ({ ...prev, [key]: 0 }));
+      return;
+    }
+    const parsed = Number.parseFloat(clean);
+    if (Number.isFinite(parsed)) {
+      setTraits((prev) => ({ ...prev, [key]: clampTrait(parsed) }));
+    }
+  };
+
+  const handleBlurDraft = (key: TraitKey) => {
+    const clamped = clampTrait(traits[key] ?? 0);
+    setTraits((prev) => ({ ...prev, [key]: clamped }));
+    setDrafts((prev) => ({ ...prev, [key]: String(clamped) }));
   };
 
   const handleSave = () => {
+    const normalizedTraits: TraitScores = {};
+    definitions.forEach((trait) => {
+      normalizedTraits[trait.key] = clampTrait(traits[trait.key] ?? 0);
+    });
+    const finalScore = computeWeightedScore(isComedy, normalizedTraits);
     onSave({
       targetKey: target.targetKey,
       title: target.title,
@@ -65,8 +123,8 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
       ...(typeof target.episodeNumber === 'number' && target.episodeNumber >= 0 ? { episodeNumber: target.episodeNumber } : {}),
       ...(target.posterPath !== undefined ? { posterPath: target.posterPath } : {}),
       isComedy,
-      traits,
-      score: totalScore,
+      traits: normalizedTraits,
+      score: finalScore,
       updatedAt: Date.now(),
     });
     onClose();
@@ -74,7 +132,10 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.backdrop}
+      >
         <View style={styles.sheet}>
           <View style={styles.header}>
             <View style={styles.headerText}>
@@ -102,36 +163,33 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
             </View>
           </View>
 
-          <ScrollView style={styles.traitsScroll} showsVerticalScrollIndicator={false}>
-            {definitions.map((trait) => {
-              const current = traits[trait.key] ?? 0;
-              return (
-                <View key={trait.key} style={styles.traitBlock}>
-                  <View style={styles.traitHeader}>
+          <ScrollView style={styles.traitsScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <View style={styles.traitList}>
+              {definitions.map((trait) => (
+                <View key={trait.key} style={styles.traitRow}>
+                  <View style={styles.traitNameWrap}>
                     <Text style={styles.traitLabel}>
                       {trait.label} <Text style={styles.traitWeight}>({Math.round(trait.weight * 100)}%)</Text>
                     </Text>
-                    <Text style={styles.traitValue}>{current} / 10</Text>
                   </View>
-                  <View style={styles.stepRow}>
-                    {SCORE_STEPS.map((step) => {
-                      const active = current === step;
-                      return (
-                        <Pressable
-                          key={step}
-                          accessibilityRole="button"
-                          accessibilityLabel={`${trait.label} ${step}`}
-                          onPress={() => setTrait(trait.key, step)}
-                          style={[styles.stepPill, active && styles.stepPillActive]}
-                        >
-                          <Text style={[styles.stepText, active && styles.stepTextActive]}>{step}</Text>
-                        </Pressable>
-                      );
-                    })}
+                  <View style={styles.inputWrap}>
+                    <TextInput
+                      accessibilityLabel={`${trait.label} score out of 10`}
+                      value={drafts[trait.key] ?? ''}
+                      onChangeText={(value) => handleChangeDraft(trait.key, value)}
+                      onBlur={() => handleBlurDraft(trait.key)}
+                      keyboardType="decimal-pad"
+                      selectTextOnFocus
+                      maxLength={5}
+                      placeholder="0–10"
+                      placeholderTextColor={colors.muted}
+                      style={styles.traitInput}
+                    />
+                    <Text style={styles.inputSuffix}>/ 10</Text>
                   </View>
                 </View>
-              );
-            })}
+              ))}
+            </View>
           </ScrollView>
 
           <View style={styles.actions}>
@@ -144,7 +202,7 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
             </Pressable>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -202,32 +260,41 @@ const styles = StyleSheet.create({
   scoreValue: { color: colors.accent, fontFamily: typography.displayFamily, fontSize: 36, lineHeight: 38 },
   scoreMax: { color: colors.muted, fontFamily: typography.labelFamily, fontSize: 11 },
   traitsScroll: { marginTop: 14 },
-  traitBlock: { marginBottom: 14 },
-  traitHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 },
-  traitLabel: { color: colors.text, fontFamily: typography.boldFamily, fontSize: 13 },
-  traitWeight: { color: colors.muted, fontFamily: typography.bodyFamily, fontSize: 11 },
-  traitValue: { color: colors.accent, fontFamily: typography.labelFamily, fontSize: 11 },
-  stepRow: { flexDirection: 'row', gap: 4 },
-  stepPill: {
-    flex: 1,
-    height: 32,
-    borderRadius: 8,
+  traitList: { gap: 10, paddingBottom: 6 },
+  traitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radius.control,
     backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.line,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  stepPillActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
+  traitNameWrap: { flex: 1, minWidth: 0 },
+  traitLabel: { color: colors.text, fontFamily: typography.boldFamily, fontSize: 13 },
+  traitWeight: { color: colors.muted, fontFamily: typography.bodyFamily, fontSize: 11 },
+  inputWrap: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  traitInput: {
+    width: 64,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.line,
+    color: colors.accent,
+    fontFamily: typography.labelFamily,
+    fontSize: 14,
+    textAlign: 'center',
+    paddingVertical: 0,
   },
-  stepText: { color: colors.secondaryText, fontFamily: typography.labelFamily, fontSize: 10 },
-  stepTextActive: { color: colors.accentInk, fontFamily: typography.boldFamily },
+  inputSuffix: { color: colors.muted, fontFamily: typography.labelFamily, fontSize: 10 },
   actions: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 10,
+    marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: colors.line,

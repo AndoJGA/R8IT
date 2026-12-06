@@ -247,7 +247,7 @@ export function LibraryProvider({
       title: clampText(entry.title || 'Untitled', 200),
       isComedy: Boolean(entry.isComedy),
       traits: entry.traits,
-      score: Math.max(0, Math.min(100, Math.round(entry.score))),
+      score: Math.max(0, Math.min(100, Math.round(entry.score * 10) / 10)),
       updatedAt: entry.updatedAt || Date.now(),
       ...(entry.subtitle ? { subtitle: clampText(entry.subtitle, 200) } : {}),
       ...(entry.mediaType ? { mediaType: entry.mediaType } : {}),

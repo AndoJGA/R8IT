@@ -15,7 +15,6 @@ import PosterCard from './PosterCard';
 import {
   DISCOVERY_GENRES,
   loadGenreItems,
-  loadTrending,
   searchTitles,
   type Category,
   type GenreSelection,
@@ -27,6 +26,7 @@ type NavRoute = DetailRoute | { kind: 'genre'; genre: GenreSelection };
 
 type SearchPageProps = {
   isActive?: boolean;
+  resetTrigger?: number;
   onSubscreenChange?: (open: boolean) => void;
   onCarouselInteracting?: (interacting: boolean) => void;
 };
@@ -171,19 +171,25 @@ function GenreBrowsePage({
 
 export default function SearchPage({
   isActive = true,
+  resetTrigger = 0,
   onSubscreenChange,
   onCarouselInteracting,
 }: SearchPageProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<Category>('All');
   const [items, setItems] = useState<SearchItem[]>([]);
-  const [trending, setTrending] = useState<SearchItem[]>([]);
-  const [trendingLoading, setTrendingLoading] = useState(true);
-  const [trendingError, setTrendingError] = useState('');
-  const [trendingRetry, setTrendingRetry] = useState(0);
   const [navStack, setNavStack] = useState<NavRoute[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!resetTrigger) return;
+    setNavStack([]);
+    setQuery('');
+    setItems([]);
+    setLoading(false);
+    setError('');
+  }, [resetTrigger]);
 
   useEffect(() => {
     onSubscreenChange?.(navStack.length > 0);
@@ -200,28 +206,6 @@ export default function SearchPage({
     });
     return () => subscription.remove();
   }, [isActive, navStack.length]);
-
-  useEffect(() => {
-    let active = true;
-    setTrendingLoading(true);
-    setTrendingError('');
-    loadTrending()
-      .then((results) => {
-        if (active) setTrending(results);
-      })
-      .catch((reason: unknown) => {
-        if (active) {
-          setTrending([]);
-          setTrendingError(reason instanceof Error ? reason.message : 'Could not load trending titles.');
-        }
-      })
-      .finally(() => {
-        if (active) setTrendingLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [trendingRetry]);
 
   useEffect(() => {
     let active = true;
@@ -301,11 +285,7 @@ export default function SearchPage({
   }
 
   const isSearching = query.trim().length > 0;
-  const activeItems = isSearching ? items : trending;
-  const activeLoading = isSearching ? loading : trendingLoading;
-  const activeError = isSearching ? error : trendingError;
-  const visibleItems = filterByCategory(activeItems, category);
-  const heading = isSearching ? 'SEARCH RESULTS' : 'TRENDING THIS WEEK';
+  const visibleItems = isSearching ? filterByCategory(items, category) : [];
 
   return (
     <View style={styles.page}>
@@ -370,41 +350,39 @@ export default function SearchPage({
         </View>
       ) : null}
 
-      <View style={styles.resultsHeading}>
-        <Text style={styles.resultsLabel}>{heading}</Text>
-        {!activeLoading && !activeError && visibleItems.length > 0 ? (
-          <Text style={styles.resultsCount}>{visibleItems.length} PICKS</Text>
-        ) : null}
-      </View>
+      {isSearching ? (
+        <View style={styles.resultsHeading}>
+          <Text style={styles.resultsLabel}>SEARCH RESULTS</Text>
+          {!loading && !error && visibleItems.length > 0 ? (
+            <Text style={styles.resultsCount}>{visibleItems.length} PICKS</Text>
+          ) : null}
+        </View>
+      ) : null}
 
       <ScrollView style={styles.resultsScroll} contentContainerStyle={styles.resultsContent} showsVerticalScrollIndicator={false}>
-        {activeLoading ? <ActivityIndicator size="large" color={colors.accent} style={styles.loader} /> : null}
-        {!activeLoading && activeError ? (
+        {isSearching && loading ? <ActivityIndicator size="large" color={colors.accent} style={styles.loader} /> : null}
+        {isSearching && !loading && error ? (
           <View style={styles.notice}>
             <Ionicons name="cloud-offline-outline" size={28} color={colors.accent} />
             <Text style={styles.noticeTitle}>Can’t load titles</Text>
-            <Text style={styles.noticeBody}>{activeError}</Text>
-            {!isSearching ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setTrendingRetry((count) => count + 1)}
-                style={styles.retryButton}
-              >
-                <Text style={styles.retryText}>Try again</Text>
-              </Pressable>
-            ) : null}
+            <Text style={styles.noticeBody}>{error}</Text>
           </View>
         ) : null}
-        {!activeLoading && !activeError && visibleItems.length === 0 ? (
+        {isSearching && !loading && !error && visibleItems.length === 0 ? (
           <View style={styles.notice}>
             <Ionicons name="search-outline" size={28} color={colors.accent} />
-            <Text style={styles.noticeTitle}>{isSearching ? 'No matches found' : 'Nothing trending in this category'}</Text>
-            <Text style={styles.noticeBody}>
-              {isSearching ? 'Try a different title or choose another category.' : 'Try switching to All or search directly.'}
-            </Text>
+            <Text style={styles.noticeTitle}>No matches found</Text>
+            <Text style={styles.noticeBody}>Try a different title or choose another category.</Text>
           </View>
         ) : null}
-        {!activeLoading && !activeError && visibleItems.length > 0 ? (
+        {!isSearching ? (
+          <View style={styles.notice}>
+            <Ionicons name="search-outline" size={28} color={colors.accent} />
+            <Text style={styles.noticeTitle}>Search to get started</Text>
+            <Text style={styles.noticeBody}>Find movies, shows, actors, and directors, or browse by genre above.</Text>
+          </View>
+        ) : null}
+        {isSearching && !loading && !error && visibleItems.length > 0 ? (
           <View style={styles.grid}>
             {visibleItems.map((item) => (
               <PosterCard key={`${item.media_type}-${item.id}`} item={item} onPress={pushItemDetails} />

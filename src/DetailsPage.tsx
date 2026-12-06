@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Image,
   Pressable,
   ScrollView,
@@ -13,14 +14,12 @@ import { LinearGradient } from 'expo-linear-gradient';
 import PosterCard from './PosterCard';
 import RatingModal, { type RatingTarget } from './RatingModal';
 import { episodeLibraryKey, movieLibraryKey, showLibraryKey, useLibrary } from './library';
-import { episodeRatingKey, movieRatingKey } from './rating';
+import { episodeRatingKey, movieRatingKey, showRatingKey } from './rating';
 import {
   categoryFor,
-  creditToSearchItem,
   displayTitle,
   formatRuntime,
-  getPersonActingCredits,
-  getPersonDirectedCredits,
+  getPersonAllCredits,
   getTitleDirectors,
   getTitleLogo,
   imageFor,
@@ -30,7 +29,6 @@ import {
   loadRecommendations,
   loadSeason,
   yearFor,
-  type Credit,
   type Details,
   type Episode,
   type GenreSelection,
@@ -238,25 +236,25 @@ function MediaRail({
   if (items.length === 0) return null;
   return (
     <Section title={title} right={`${items.length} TITLES`} flush>
-      <ScrollView
+      <FlatList
         horizontal
         nestedScrollEnabled
         showsHorizontalScrollIndicator={false}
+        data={items}
+        keyExtractor={(entry) => `${entry.media_type}-${entry.id}`}
         contentContainerStyle={styles.rail}
-      >
-        {items.map((entry) => {
+        renderItem={({ item: entry }) => {
           const key = `${entry.media_type}-${entry.id}`;
           return (
             <PosterCard
-              key={key}
               item={entry}
               onPress={onPressItem}
               subtitle={subtitles?.[key] ?? displayTitle(entry)}
               style={styles.railCard}
             />
           );
-        })}
-      </ScrollView>
+        }}
+      />
     </Section>
   );
 }
@@ -296,11 +294,13 @@ function GenrePills({
 function RateButton({
   score,
   compact = false,
+  iconOnly = false,
   label = 'Rate',
   onPress,
 }: {
   score?: number;
   compact?: boolean;
+  iconOnly?: boolean;
   label?: string;
   onPress: () => void;
 }) {
@@ -311,15 +311,17 @@ function RateButton({
       accessibilityLabel={rated ? `Edit rating (${score} out of 100)` : label}
       onPress={onPress}
       style={({ pressed }) => [
-        compact ? styles.compactRateBtn : styles.actionBtn,
+        iconOnly ? styles.iconActionBtn : compact ? styles.compactRateBtn : styles.actionBtn,
         rated ? styles.rateBtnActive : styles.rateBtnIdle,
         pressed && styles.pressed,
       ]}
     >
-      <Ionicons name={rated ? 'star' : 'star-outline'} size={compact ? 12 : 14} color={rated ? colors.accentInk : colors.accent} />
-      <Text style={[compact ? styles.compactRateText : styles.actionBtnText, rated && styles.rateBtnTextActive]}>
-        {rated ? (compact ? `${score}` : `Rated · ${score}/100`) : label}
-      </Text>
+      <Ionicons name={rated ? 'star' : 'star-outline'} size={compact ? 12 : 15} color={rated ? colors.accentInk : colors.accent} />
+      {iconOnly ? null : (
+        <Text style={[compact ? styles.compactRateText : styles.actionBtnText, rated && styles.rateBtnTextActive]}>
+          {rated ? (compact ? `${score}` : `Rated · ${score}/100`) : label}
+        </Text>
+      )}
     </Pressable>
   );
 }
@@ -331,6 +333,7 @@ function TogglePillButton({
   activeLabel,
   idleLabel,
   compact = false,
+  iconOnly = false,
   onPress,
 }: {
   active: boolean;
@@ -339,6 +342,7 @@ function TogglePillButton({
   activeLabel: string;
   idleLabel: string;
   compact?: boolean;
+  iconOnly?: boolean;
   onPress: () => void;
 }) {
   return (
@@ -347,13 +351,13 @@ function TogglePillButton({
       accessibilityLabel={active ? activeLabel : idleLabel}
       onPress={onPress}
       style={({ pressed }) => [
-        compact ? styles.compactRateBtn : styles.actionBtn,
+        iconOnly ? styles.iconActionBtn : compact ? styles.compactRateBtn : styles.actionBtn,
         active ? styles.rateBtnActive : styles.rateBtnIdle,
         pressed && styles.pressed,
       ]}
     >
-      <Ionicons name={active ? activeIcon : idleIcon} size={compact ? 12 : 14} color={active ? colors.accentInk : colors.accent} />
-      {compact && !activeLabel ? null : (
+      <Ionicons name={active ? activeIcon : idleIcon} size={compact ? 12 : 15} color={active ? colors.accentInk : colors.accent} />
+      {iconOnly || (compact && !activeLabel) ? null : (
         <Text style={[compact ? styles.compactRateText : styles.actionBtnText, active && styles.rateBtnTextActive]}>
           {active ? activeLabel : idleLabel}
         </Text>
@@ -389,7 +393,7 @@ function MovieOrShowDetail({
   const posterUri = imageFor(details);
   const titleLogo = getTitleLogo(details);
   const year = yearFor(details);
-  const movieRating = !isShow ? getRating(movieRatingKey(details.id)) : undefined;
+  const titleRating = getRating(isShow ? showRatingKey(details.id) : movieRatingKey(details.id));
   const libraryKey = isShow ? showLibraryKey(details.id) : movieLibraryKey(details.id);
   const inWatchlist = isInWatchlist(libraryKey);
   const watched = isWatched(libraryKey);
@@ -458,46 +462,47 @@ function MovieOrShowDetail({
             )}
             {details.tagline ? <Text style={styles.tagline}>{details.tagline}</Text> : null}
             {metaParts.length > 0 ? <Text style={styles.metaLine}>{metaParts.join(' · ')}</Text> : null}
-            <View style={styles.heroActionRow}>
+            <View style={styles.heroSingleActionRow}>
               {details.vote_average ? (
                 <View style={styles.ratingPill}>
                   <Ionicons name="star" size={11} color={colors.accent} />
-                  <Text style={styles.ratingPillText}>TMDB {details.vote_average.toFixed(1)}</Text>
+                  <Text style={styles.ratingPillText}>{Math.round(details.vote_average * 10)}</Text>
                 </View>
               ) : null}
               <TogglePillButton
+                iconOnly
                 active={inWatchlist}
                 activeIcon="bookmark"
                 idleIcon="bookmark-outline"
-                activeLabel="Watchlisted"
-                idleLabel="Watchlist"
+                activeLabel="Remove from watchlist"
+                idleLabel="Add to watchlist"
                 onPress={() => void toggleWatchlist(libraryInput)}
               />
               <TogglePillButton
+                iconOnly
                 active={watched}
                 activeIcon="checkmark-circle"
                 idleIcon="checkmark-circle-outline"
-                activeLabel="Watched"
-                idleLabel="Mark Watched"
+                activeLabel="Mark unwatched"
+                idleLabel="Mark watched"
                 onPress={() => void toggleWatched(libraryInput)}
               />
-              {!isShow ? (
-                <RateButton
-                  score={movieRating?.score}
-                  label="Rate Movie"
-                  onPress={() =>
-                    onRate({
-                      targetKey: movieRatingKey(details.id),
-                      title: displayTitle(details),
-                      subtitle: year || undefined,
-                      mediaType: 'movie',
-                      tmdbId: details.id,
-                      posterPath: details.poster_path ?? null,
-                      genres: details.genres,
-                    })
-                  }
-                />
-              ) : null}
+              <RateButton
+                iconOnly
+                score={titleRating?.score}
+                label={isShow ? 'Rate Show' : 'Rate Movie'}
+                onPress={() =>
+                  onRate({
+                    targetKey: isShow ? showRatingKey(details.id) : movieRatingKey(details.id),
+                    title: displayTitle(details),
+                    subtitle: year || undefined,
+                    mediaType: isShow ? 'tv' : 'movie',
+                    tmdbId: details.id,
+                    posterPath: details.poster_path ?? null,
+                    genres: details.genres,
+                  })
+                }
+              />
             </View>
           </View>
         </View>
@@ -590,30 +595,15 @@ function PersonDetail({
   const following = isFollowingPerson(details.id);
   const portraitUri = imageFor(details);
   const isDirector = details.known_for_department === 'Directing';
-  const actingCredits = getPersonActingCredits(details);
-  const directedCredits = getPersonDirectedCredits(details);
+  const allCredits = getPersonAllCredits(details);
 
-  const toItemsWithSubtitles = (credits: Credit[], roleKey: 'character' | 'job') => {
-    const items: SearchItem[] = [];
-    const subtitles: Record<string, string | undefined> = {};
-    credits.slice(0, 20).forEach((credit) => {
-      const searchItem = creditToSearchItem(credit);
-      const key = `${searchItem.media_type}-${searchItem.id}`;
-      items.push(searchItem);
-      subtitles[key] = roleKey === 'character' && credit.character ? `${displayTitle(searchItem)} · ${credit.character}` : displayTitle(searchItem);
-    });
-    return { items, subtitles };
-  };
-
-  const acting = toItemsWithSubtitles(actingCredits, 'character');
-  const directed = toItemsWithSubtitles(directedCredits, 'job');
-
-  const primary = isDirector
-    ? { title: 'DIRECTED WORKS', data: directed }
-    : { title: 'ACTING CREDITS', data: acting };
-  const secondary = isDirector
-    ? { title: 'ACTING APPEARANCES', data: acting }
-    : { title: 'DIRECTED WORKS', data: directed };
+  const items: SearchItem[] = [];
+  const subtitles: Record<string, string | undefined> = {};
+  allCredits.forEach(({ item, roles }) => {
+    const key = `${item.media_type}-${item.id}`;
+    items.push(item);
+    subtitles[key] = roles.length > 0 ? `${displayTitle(item)} · ${roles.join(' / ')}` : displayTitle(item);
+  });
 
   const birthMeta = [
     details.birthday ? `Born ${details.birthday}` : '',
@@ -681,20 +671,13 @@ function PersonDetail({
       ) : null}
 
       <MediaRail
-        title={primary.title}
-        items={primary.data.items}
-        subtitles={primary.data.subtitles}
+        title="FILMOGRAPHY"
+        items={items}
+        subtitles={subtitles}
         onPressItem={(entry) => onNavigate(routeFromSearchItem(entry))}
       />
 
-      <MediaRail
-        title={secondary.title}
-        items={secondary.data.items}
-        subtitles={secondary.data.subtitles}
-        onPressItem={(entry) => onNavigate(routeFromSearchItem(entry))}
-      />
-
-      {primary.data.items.length === 0 && secondary.data.items.length === 0 ? (
+      {items.length === 0 ? (
         <StateNotice
           icon="film-outline"
           title="No credits listed"
@@ -1193,6 +1176,15 @@ const styles = StyleSheet.create({
   tagline: { color: colors.highlight, fontFamily: typography.editorialFamily, fontSize: 13 },
   metaLine: { color: colors.secondaryText, fontFamily: typography.bodyFamily, fontSize: 12, lineHeight: 17 },
   heroActionRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 2 },
+  heroSingleActionRow: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', gap: 8, marginTop: 2 },
+  iconActionBtn: {
+    width: 34,
+    height: 30,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   ratingPill: {
     alignSelf: 'flex-start',
     flexDirection: 'row',

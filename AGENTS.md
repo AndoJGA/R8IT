@@ -45,3 +45,6 @@
 - Keep changes focused on the requested feature and explain any assumption that changes product behavior.
 - After each requested change is finished, remind the user to commit it before starting the next change.
 - Do not commit or push changes unless the user explicitly asks.
+
+## Next steps
+- Deploy `firestore.rules` (and configure `firebase.json` / `.firebaserc` if using Firebase CLI) to the target Firebase project and verify Email/Password authentication so Firestore reads and writes succeed without `"Missing or insufficient permissions."` errors.
