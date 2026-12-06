@@ -16,6 +16,12 @@ export type RatingTarget = {
   targetKey: string;
   title: string;
   subtitle?: string;
+  mediaType?: 'movie' | 'tv' | 'episode';
+  tmdbId?: number;
+  showId?: number;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  posterPath?: string | null;
   genres?: { id?: number; name: string }[];
 };
 
@@ -51,6 +57,13 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
     onSave({
       targetKey: target.targetKey,
       title: target.title,
+      ...(target.subtitle ? { subtitle: target.subtitle } : {}),
+      ...(target.mediaType ? { mediaType: target.mediaType } : {}),
+      ...(typeof target.tmdbId === 'number' && target.tmdbId > 0 ? { tmdbId: target.tmdbId } : {}),
+      ...(typeof target.showId === 'number' && target.showId > 0 ? { showId: target.showId } : {}),
+      ...(typeof target.seasonNumber === 'number' && target.seasonNumber >= 0 ? { seasonNumber: target.seasonNumber } : {}),
+      ...(typeof target.episodeNumber === 'number' && target.episodeNumber >= 0 ? { episodeNumber: target.episodeNumber } : {}),
+      ...(target.posterPath !== undefined ? { posterPath: target.posterPath } : {}),
       isComedy,
       traits,
       score: totalScore,

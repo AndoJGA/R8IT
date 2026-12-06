@@ -12,7 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import PosterCard from './PosterCard';
 import RatingModal, { type RatingTarget } from './RatingModal';
-import { useLibrary } from './library';
+import { episodeLibraryKey, movieLibraryKey, showLibraryKey, useLibrary } from './library';
 import { episodeRatingKey, movieRatingKey } from './rating';
 import {
   categoryFor,
@@ -324,6 +324,44 @@ function RateButton({
   );
 }
 
+function TogglePillButton({
+  active,
+  activeIcon,
+  idleIcon,
+  activeLabel,
+  idleLabel,
+  compact = false,
+  onPress,
+}: {
+  active: boolean;
+  activeIcon: keyof typeof Ionicons.glyphMap;
+  idleIcon: keyof typeof Ionicons.glyphMap;
+  activeLabel: string;
+  idleLabel: string;
+  compact?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={active ? activeLabel : idleLabel}
+      onPress={onPress}
+      style={({ pressed }) => [
+        compact ? styles.compactRateBtn : styles.actionBtn,
+        active ? styles.rateBtnActive : styles.rateBtnIdle,
+        pressed && styles.pressed,
+      ]}
+    >
+      <Ionicons name={active ? activeIcon : idleIcon} size={compact ? 12 : 14} color={active ? colors.accentInk : colors.accent} />
+      {compact && !activeLabel ? null : (
+        <Text style={[compact ? styles.compactRateText : styles.actionBtnText, active && styles.rateBtnTextActive]}>
+          {active ? activeLabel : idleLabel}
+        </Text>
+      )}
+    </Pressable>
+  );
+}
+
 function MovieOrShowDetail({
   route,
   details,
@@ -339,7 +377,7 @@ function MovieOrShowDetail({
   onSelectGenre: (genre: GenreSelection) => void;
   onRate: (target: RatingTarget) => void;
 }) {
-  const { getRating } = useLibrary();
+  const { getRating, isInWatchlist, isWatched, toggleWatchlist, toggleWatched } = useLibrary();
   const [logoFailed, setLogoFailed] = useState(false);
 
   useEffect(() => {
@@ -352,6 +390,17 @@ function MovieOrShowDetail({
   const titleLogo = getTitleLogo(details);
   const year = yearFor(details);
   const movieRating = !isShow ? getRating(movieRatingKey(details.id)) : undefined;
+  const libraryKey = isShow ? showLibraryKey(details.id) : movieLibraryKey(details.id);
+  const inWatchlist = isInWatchlist(libraryKey);
+  const watched = isWatched(libraryKey);
+  const libraryInput = {
+    itemKey: libraryKey,
+    mediaType: (isShow ? 'tv' : 'movie') as 'movie' | 'tv',
+    tmdbId: details.id,
+    title: displayTitle(details),
+    posterPath: details.poster_path ?? null,
+    ...(year ? { year } : {}),
+  };
   const runtimeMinutes = isShow ? details.episode_run_time?.[0] : details.runtime;
   const runtimeLabel = formatRuntime(runtimeMinutes);
   const metaParts = [
@@ -416,6 +465,22 @@ function MovieOrShowDetail({
                   <Text style={styles.ratingPillText}>TMDB {details.vote_average.toFixed(1)}</Text>
                 </View>
               ) : null}
+              <TogglePillButton
+                active={inWatchlist}
+                activeIcon="bookmark"
+                idleIcon="bookmark-outline"
+                activeLabel="Watchlisted"
+                idleLabel="Watchlist"
+                onPress={() => void toggleWatchlist(libraryInput)}
+              />
+              <TogglePillButton
+                active={watched}
+                activeIcon="checkmark-circle"
+                idleIcon="checkmark-circle-outline"
+                activeLabel="Watched"
+                idleLabel="Mark Watched"
+                onPress={() => void toggleWatched(libraryInput)}
+              />
               {!isShow ? (
                 <RateButton
                   score={movieRating?.score}
@@ -425,6 +490,9 @@ function MovieOrShowDetail({
                       targetKey: movieRatingKey(details.id),
                       title: displayTitle(details),
                       subtitle: year || undefined,
+                      mediaType: 'movie',
+                      tmdbId: details.id,
+                      posterPath: details.poster_path ?? null,
                       genres: details.genres,
                     })
                   }
@@ -571,7 +639,14 @@ function PersonDetail({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={following ? `Unfollow ${displayTitle(details)}` : `Follow ${displayTitle(details)}`}
-              onPress={() => toggleFollowPerson(details.id)}
+              onPress={() =>
+                void toggleFollowPerson({
+                  personId: details.id,
+                  name: displayTitle(details),
+                  profilePath: details.profile_path ?? null,
+                  ...(details.known_for_department ? { department: details.known_for_department } : {}),
+                })
+              }
               style={({ pressed }) => [
                 styles.actionBtn,
                 following ? styles.followBtnActive : styles.followBtnIdle,
@@ -641,11 +716,9 @@ function SeasonDetail({
   onNavigate: (route: DetailRoute) => void;
   onRate: (target: RatingTarget) => void;
 }) {
-  const { getRating } = useLibrary();
+  const { getRating, isWatched, toggleWatched } = useLibrary();
   const posterUri = imagePath(season.poster_path ?? route.season.poster_path, 'w342');
   const seasonYear = (season.air_date ?? route.season.air_date ?? '').slice(0, 4);
-  // Placeholder until personal library watched state is wired in the Firebase milestone.
-  const isEpisodeWatched = false;
 
   return (
     <>
@@ -683,6 +756,8 @@ function SeasonDetail({
               const stillUri = imagePath(episode.still_path, 'w300');
               const runtime = formatRuntime(episode.runtime);
               const targetKey = episodeRatingKey(route.showId, season.season_number, episode.episode_number);
+              const epLibraryKey = episodeLibraryKey(route.showId, season.season_number, episode.episode_number);
+              const epWatched = isWatched(epLibraryKey);
               const existingRating = getRating(targetKey);
               const episodeCode = `S${String(season.season_number).padStart(2, '0')}E${String(episode.episode_number).padStart(2, '0')}`;
               return (
@@ -707,10 +782,10 @@ function SeasonDetail({
                         <Image
                           source={{ uri: stillUri }}
                           resizeMode="cover"
-                          blurRadius={isEpisodeWatched ? 0 : 18}
+                          blurRadius={epWatched ? 0 : 18}
                           style={styles.fillImage}
                         />
-                        {!isEpisodeWatched ? (
+                        {!epWatched ? (
                           <View style={styles.spoilerBadge}>
                             <Ionicons name="eye-off-outline" size={12} color={colors.accent} />
                           </View>
@@ -727,19 +802,49 @@ function SeasonDetail({
                     </Text>
                     <Text style={styles.rowMeta}>{[episode.air_date, runtime].filter(Boolean).join(' · ') || 'TBA'}</Text>
                   </View>
-                  <RateButton
-                    compact
-                    score={existingRating?.score}
-                    label="Rate"
-                    onPress={() =>
-                      onRate({
-                        targetKey,
-                        title: episode.name,
-                        subtitle: `${route.showTitle} · ${episodeCode}`,
-                        genres: route.showGenres,
-                      })
-                    }
-                  />
+                  <View style={styles.episodeRowActions}>
+                    <TogglePillButton
+                      compact
+                      active={epWatched}
+                      activeIcon="checkmark-circle"
+                      idleIcon="checkmark-circle-outline"
+                      activeLabel=""
+                      idleLabel=""
+                      onPress={() =>
+                        void toggleWatched({
+                          itemKey: epLibraryKey,
+                          mediaType: 'episode',
+                          tmdbId: episode.id,
+                          showId: route.showId,
+                          seasonNumber: season.season_number,
+                          episodeNumber: episode.episode_number,
+                          title: episode.name,
+                          subtitle: `${route.showTitle} · ${episodeCode}`,
+                          posterPath: episode.still_path ?? null,
+                          ...(episode.air_date ? { year: episode.air_date.slice(0, 4) } : {}),
+                        })
+                      }
+                    />
+                    <RateButton
+                      compact
+                      score={existingRating?.score}
+                      label="Rate"
+                      onPress={() =>
+                        onRate({
+                          targetKey,
+                          title: episode.name,
+                          subtitle: `${route.showTitle} · ${episodeCode}`,
+                          mediaType: 'episode',
+                          tmdbId: episode.id,
+                          showId: route.showId,
+                          seasonNumber: season.season_number,
+                          episodeNumber: episode.episode_number,
+                          posterPath: episode.still_path ?? null,
+                          genres: route.showGenres,
+                        })
+                      }
+                    />
+                  </View>
                   <Ionicons name="chevron-forward" size={18} color={colors.muted} />
                 </Pressable>
               );
@@ -762,11 +867,11 @@ function EpisodeDetail({
   onNavigate: (route: DetailRoute) => void;
   onRate: (target: RatingTarget) => void;
 }) {
-  const { getRating } = useLibrary();
+  const { getRating, isWatched, toggleWatched } = useLibrary();
   const stillUri = imagePath(episode.still_path, 'w780');
   const runtime = formatRuntime(episode.runtime);
-  // Placeholder until personal library watched state is wired in the Firebase milestone.
-  const isWatched = false;
+  const epLibraryKey = episodeLibraryKey(route.showId, route.seasonNumber, episode.episode_number);
+  const watched = isWatched(epLibraryKey);
   const targetKey = episodeRatingKey(route.showId, route.seasonNumber, episode.episode_number);
   const existingRating = getRating(targetKey);
   const episodeCode = `S${String(route.seasonNumber).padStart(2, '0')}E${String(episode.episode_number).padStart(2, '0')}`;
@@ -797,7 +902,7 @@ function EpisodeDetail({
             <Image
               source={{ uri: stillUri }}
               resizeMode="cover"
-              blurRadius={isWatched ? 0 : 24}
+              blurRadius={watched ? 0 : 24}
               style={styles.fillImage}
             />
             <LinearGradient colors={['rgba(6,14,26,0.1)', 'rgba(6,14,26,0.85)']} style={styles.heroGradient} />
@@ -807,7 +912,7 @@ function EpisodeDetail({
             <Ionicons name="tv-outline" size={34} color={colors.muted} />
           </View>
         )}
-        {!isWatched ? (
+        {!watched ? (
           <View style={styles.spoilerOverlay}>
             <Ionicons name="eye-off-outline" size={16} color={colors.accent} />
             <Text style={styles.spoilerOverlayText}>SPOILER BLUR · MARK WATCHED TO REVEAL</Text>
@@ -829,6 +934,27 @@ function EpisodeDetail({
               <Text style={styles.ratingPillText}>TMDB {episode.vote_average.toFixed(1)}</Text>
             </View>
           ) : null}
+          <TogglePillButton
+            active={watched}
+            activeIcon="checkmark-circle"
+            idleIcon="checkmark-circle-outline"
+            activeLabel="Watched"
+            idleLabel="Mark Watched"
+            onPress={() =>
+              void toggleWatched({
+                itemKey: epLibraryKey,
+                mediaType: 'episode',
+                tmdbId: episode.id,
+                showId: route.showId,
+                seasonNumber: route.seasonNumber,
+                episodeNumber: episode.episode_number,
+                title: episode.name,
+                subtitle: `${route.showTitle} · ${episodeCode}`,
+                posterPath: episode.still_path ?? null,
+                ...(episode.air_date ? { year: episode.air_date.slice(0, 4) } : {}),
+              })
+            }
+          />
           <RateButton
             score={existingRating?.score}
             label="Rate Episode"
@@ -837,6 +963,12 @@ function EpisodeDetail({
                 targetKey,
                 title: episode.name,
                 subtitle: `${route.showTitle} · ${episodeCode}`,
+                mediaType: 'episode',
+                tmdbId: episode.id,
+                showId: route.showId,
+                seasonNumber: route.seasonNumber,
+                episodeNumber: episode.episode_number,
+                posterPath: episode.still_path ?? null,
                 genres: route.showGenres,
               })
             }
@@ -877,7 +1009,7 @@ export default function DetailsPage({
   onNavigate,
   onSelectGenre,
 }: DetailsPageProps) {
-  const { getRating, saveRating } = useLibrary();
+  const { ensureSignedIn, getRating, saveRating, syncError, clearSyncError } = useLibrary();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retryCount, setRetryCount] = useState(0);
@@ -886,6 +1018,11 @@ export default function DetailsPage({
   const [season, setSeason] = useState<SeasonDetails | null>(null);
   const [episode, setEpisode] = useState<Episode | null>(null);
   const [ratingTarget, setRatingTarget] = useState<RatingTarget | null>(null);
+
+  const openRating = (target: RatingTarget) => {
+    if (!ensureSignedIn()) return;
+    setRatingTarget(target);
+  };
 
   const key = routeId(route);
 
@@ -940,6 +1077,16 @@ export default function DetailsPage({
         onCloseAll={onCloseAll}
       />
 
+      {syncError ? (
+        <Pressable accessibilityRole="button" onPress={clearSyncError} style={styles.syncBanner}>
+          <Ionicons name="alert-circle-outline" size={15} color={colors.warmText} />
+          <Text numberOfLines={2} style={styles.syncBannerText}>
+            {syncError}
+          </Text>
+          <Ionicons name="close" size={14} color={colors.muted} />
+        </Pressable>
+      ) : null}
+
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={colors.accent} />
@@ -960,7 +1107,7 @@ export default function DetailsPage({
               recommendations={recommendations}
               onNavigate={onNavigate}
               onSelectGenre={onSelectGenre}
-              onRate={setRatingTarget}
+              onRate={openRating}
             />
           ) : null}
 
@@ -969,11 +1116,11 @@ export default function DetailsPage({
           ) : null}
 
           {route.kind === 'season' && season ? (
-            <SeasonDetail route={route} season={season} onNavigate={onNavigate} onRate={setRatingTarget} />
+            <SeasonDetail route={route} season={season} onNavigate={onNavigate} onRate={openRating} />
           ) : null}
 
           {route.kind === 'episode' && episode ? (
-            <EpisodeDetail route={route} episode={episode} onNavigate={onNavigate} onRate={setRatingTarget} />
+            <EpisodeDetail route={route} episode={episode} onNavigate={onNavigate} onRate={openRating} />
           ) : null}
 
           <Text style={styles.attribution}>This product uses the TMDB API but is not endorsed or certified by TMDB.</Text>
@@ -984,7 +1131,7 @@ export default function DetailsPage({
         target={ratingTarget}
         existing={ratingTarget ? getRating(ratingTarget.targetKey) : undefined}
         onClose={() => setRatingTarget(null)}
-        onSave={saveRating}
+        onSave={(entry) => void saveRating(entry)}
       />
     </View>
   );
@@ -1217,6 +1364,21 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
   },
   episodeNumber: { color: colors.accent, fontFamily: typography.labelFamily, fontSize: 9, letterSpacing: 0.8 },
+  episodeRowActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  syncBanner: {
+    marginHorizontal: spacing.page,
+    marginBottom: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radius.control,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.line,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  syncBannerText: { flex: 1, color: colors.warmText, fontFamily: typography.bodyFamily, fontSize: 11 },
   episodeHeroStill: {
     marginHorizontal: spacing.page,
     marginTop: 8,

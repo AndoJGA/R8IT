@@ -1,52 +1,441 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import { collection, deleteDoc, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { formatFirebaseAuthError, getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from './firebase';
 import type { RatingEntry } from './rating';
+import { colors, radius, spacing, typography } from './theme';
+
+export type FollowPersonInput = {
+  personId: number;
+  name: string;
+  profilePath?: string | null;
+  department?: string;
+};
+
+export type FollowEntry = {
+  personId: number;
+  name: string;
+  profilePath?: string | null;
+  department?: string;
+  followedAt: number;
+};
+
+export type LibraryMediaType = 'movie' | 'tv' | 'episode';
+
+export type LibraryItemInput = {
+  itemKey: string;
+  mediaType: LibraryMediaType;
+  tmdbId: number;
+  showId?: number;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  title: string;
+  subtitle?: string;
+  posterPath?: string | null;
+  year?: string;
+};
+
+export type LibraryEntry = LibraryItemInput & {
+  inWatchlist: boolean;
+  watched: boolean;
+  updatedAt: number;
+};
+
+export function movieLibraryKey(movieId: number) {
+  return `movie-${movieId}`;
+}
+
+export function showLibraryKey(showId: number) {
+  return `tv-${showId}`;
+}
+
+export function episodeLibraryKey(showId: number, seasonNumber: number, episodeNumber: number) {
+  return `episode-${showId}-s${seasonNumber}-e${episodeNumber}`;
+}
 
 type LibraryContextValue = {
-  followedPeople: Record<number, boolean>;
+  user: User | null;
+  authLoading: boolean;
+  firebaseReady: boolean;
+  syncError: string;
+  clearSyncError: () => void;
+  ensureSignedIn: () => boolean;
+  followedPeople: Record<number, FollowEntry>;
   ratings: Record<string, RatingEntry>;
+  libraryItems: Record<string, LibraryEntry>;
   isFollowingPerson: (personId: number) => boolean;
-  toggleFollowPerson: (personId: number) => void;
+  toggleFollowPerson: (person: FollowPersonInput) => Promise<void>;
   getRating: (targetKey: string) => RatingEntry | undefined;
-  saveRating: (entry: RatingEntry) => void;
+  saveRating: (entry: RatingEntry) => Promise<void>;
+  deleteRating: (targetKey: string) => Promise<void>;
+  getLibraryItem: (itemKey: string) => LibraryEntry | undefined;
+  isInWatchlist: (itemKey: string) => boolean;
+  isWatched: (itemKey: string) => boolean;
+  toggleWatchlist: (item: LibraryItemInput) => Promise<void>;
+  toggleWatched: (item: LibraryItemInput) => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (email: string, password: string, displayName?: string) => Promise<void>;
+  signOutUser: () => Promise<void>;
 };
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
 
-/** Keeps personal follows and ratings separate from TMDB catalogue data. */
-export function LibraryProvider({ children }: { children: ReactNode }) {
-  const [followedPeople, setFollowedPeople] = useState<Record<number, boolean>>({});
+function clampText(value: string, maxLen: number) {
+  return value.trim().slice(0, maxLen);
+}
+
+/** Keeps personal auth, follows, ratings, and library state separate from TMDB catalogue data. */
+export function LibraryProvider({
+  children,
+  onNavigateToProfile,
+}: {
+  children: ReactNode;
+  onNavigateToProfile?: () => void;
+}) {
+  const firebaseReady = isFirebaseConfigured();
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(firebaseReady);
+  const [syncError, setSyncError] = useState('');
+  const [authPromptVisible, setAuthPromptVisible] = useState(false);
+
+  const [followedPeople, setFollowedPeople] = useState<Record<number, FollowEntry>>({});
   const [ratings, setRatings] = useState<Record<string, RatingEntry>>({});
+  const [libraryItems, setLibraryItems] = useState<Record<string, LibraryEntry>>({});
+
+  useEffect(() => {
+    if (!firebaseReady) {
+      setAuthLoading(false);
+      setSyncError('Firebase configuration is missing. Check your local .env file.');
+      return;
+    }
+
+    const auth = getFirebaseAuth();
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (nextUser) => {
+        setUser(nextUser);
+        setAuthLoading(false);
+        if (!nextUser) {
+          setFollowedPeople({});
+          setRatings({});
+          setLibraryItems({});
+        }
+      },
+      (error) => {
+        setAuthLoading(false);
+        setSyncError(formatFirebaseAuthError(error));
+      },
+    );
+
+    return unsubscribe;
+  }, [firebaseReady]);
+
+  useEffect(() => {
+    if (!firebaseReady || !user) return;
+
+    const db = getFirebaseDb();
+    const uid = user.uid;
+
+    const unsubRatings = onSnapshot(
+      collection(db, 'users', uid, 'ratings'),
+      (snapshot) => {
+        const next: Record<string, RatingEntry> = {};
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as RatingEntry;
+          next[docSnap.id] = { ...data, targetKey: docSnap.id };
+        });
+        setRatings(next);
+      },
+      (error) => setSyncError(error.message || 'Could not sync ratings.'),
+    );
+
+    const unsubFollows = onSnapshot(
+      collection(db, 'users', uid, 'follows'),
+      (snapshot) => {
+        const next: Record<number, FollowEntry> = {};
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as FollowEntry;
+          if (typeof data.personId === 'number') {
+            next[data.personId] = data;
+          }
+        });
+        setFollowedPeople(next);
+      },
+      (error) => setSyncError(error.message || 'Could not sync followed people.'),
+    );
+
+    const unsubLibrary = onSnapshot(
+      collection(db, 'users', uid, 'library'),
+      (snapshot) => {
+        const next: Record<string, LibraryEntry> = {};
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as LibraryEntry;
+          next[docSnap.id] = { ...data, itemKey: docSnap.id };
+        });
+        setLibraryItems(next);
+      },
+      (error) => setSyncError(error.message || 'Could not sync library.'),
+    );
+
+    return () => {
+      unsubRatings();
+      unsubFollows();
+      unsubLibrary();
+    };
+  }, [firebaseReady, user]);
+
+  const requireSignedInUid = (): string | null => {
+    if (!firebaseReady) {
+      setSyncError('Firebase is not configured yet.');
+      return null;
+    }
+    if (!user) {
+      setAuthPromptVisible(true);
+      return null;
+    }
+    return user.uid;
+  };
+
+  const ensureSignedIn = () => requireSignedInUid() !== null;
 
   const isFollowingPerson = (personId: number) => Boolean(followedPeople[personId]);
 
-  const toggleFollowPerson = (personId: number) => {
-    setFollowedPeople((prev) => ({
-      ...prev,
-      [personId]: !prev[personId],
-    }));
+  const toggleFollowPerson = async (person: FollowPersonInput) => {
+    const uid = requireSignedInUid();
+    if (!uid) return;
+
+    const db = getFirebaseDb();
+    const ref = doc(db, 'users', uid, 'follows', String(person.personId));
+    try {
+      if (followedPeople[person.personId]) {
+        await deleteDoc(ref);
+      } else {
+        const payload: FollowEntry = {
+          personId: Math.trunc(person.personId),
+          name: clampText(person.name || 'Person', 120),
+          followedAt: Date.now(),
+          ...(person.profilePath !== undefined ? { profilePath: person.profilePath ? clampText(person.profilePath, 200) : null } : {}),
+          ...(person.department ? { department: clampText(person.department, 80) } : {}),
+        };
+        await setDoc(ref, payload);
+      }
+      setSyncError('');
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : 'Could not update follow status.');
+    }
   };
 
   const getRating = (targetKey: string) => ratings[targetKey];
 
-  const saveRating = (entry: RatingEntry) => {
-    setRatings((prev) => ({
-      ...prev,
-      [entry.targetKey]: entry,
-    }));
+  const saveRating = async (entry: RatingEntry) => {
+    const uid = requireSignedInUid();
+    if (!uid) return;
+
+    const db = getFirebaseDb();
+    const ref = doc(db, 'users', uid, 'ratings', entry.targetKey);
+    const payload: RatingEntry = {
+      targetKey: clampText(entry.targetKey, 64),
+      title: clampText(entry.title || 'Untitled', 200),
+      isComedy: Boolean(entry.isComedy),
+      traits: entry.traits,
+      score: Math.max(0, Math.min(100, Math.round(entry.score))),
+      updatedAt: entry.updatedAt || Date.now(),
+      ...(entry.subtitle ? { subtitle: clampText(entry.subtitle, 200) } : {}),
+      ...(entry.mediaType ? { mediaType: entry.mediaType } : {}),
+      ...(typeof entry.tmdbId === 'number' && entry.tmdbId > 0 ? { tmdbId: Math.trunc(entry.tmdbId) } : {}),
+      ...(typeof entry.showId === 'number' && entry.showId > 0 ? { showId: Math.trunc(entry.showId) } : {}),
+      ...(typeof entry.seasonNumber === 'number' && entry.seasonNumber >= 0
+        ? { seasonNumber: Math.trunc(entry.seasonNumber) }
+        : {}),
+      ...(typeof entry.episodeNumber === 'number' && entry.episodeNumber >= 0
+        ? { episodeNumber: Math.trunc(entry.episodeNumber) }
+        : {}),
+      ...(entry.posterPath !== undefined
+        ? { posterPath: entry.posterPath ? clampText(entry.posterPath, 200) : null }
+        : {}),
+    };
+
+    try {
+      await setDoc(ref, payload);
+      setSyncError('');
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : 'Could not save rating.');
+    }
+  };
+
+  const deleteRating = async (targetKey: string) => {
+    const uid = requireSignedInUid();
+    if (!uid) return;
+
+    try {
+      await deleteDoc(doc(getFirebaseDb(), 'users', uid, 'ratings', targetKey));
+      setSyncError('');
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : 'Could not remove rating.');
+    }
+  };
+
+  const getLibraryItem = (itemKey: string) => libraryItems[itemKey];
+  const isInWatchlist = (itemKey: string) => Boolean(libraryItems[itemKey]?.inWatchlist);
+  const isWatched = (itemKey: string) => Boolean(libraryItems[itemKey]?.watched);
+
+  const updateLibraryFlags = async (item: LibraryItemInput, nextFlags: { inWatchlist: boolean; watched: boolean }) => {
+    const uid = requireSignedInUid();
+    if (!uid) return;
+
+    const db = getFirebaseDb();
+    const ref = doc(db, 'users', uid, 'library', item.itemKey);
+    try {
+      if (!nextFlags.inWatchlist && !nextFlags.watched) {
+        await deleteDoc(ref);
+      } else {
+        const payload: LibraryEntry = {
+          itemKey: clampText(item.itemKey, 64),
+          mediaType: item.mediaType,
+          tmdbId: Math.trunc(item.tmdbId),
+          title: clampText(item.title || 'Untitled', 200),
+          inWatchlist: nextFlags.inWatchlist,
+          watched: nextFlags.watched,
+          updatedAt: Date.now(),
+          ...(typeof item.showId === 'number' && item.showId > 0 ? { showId: Math.trunc(item.showId) } : {}),
+          ...(typeof item.seasonNumber === 'number' && item.seasonNumber >= 0
+            ? { seasonNumber: Math.trunc(item.seasonNumber) }
+            : {}),
+          ...(typeof item.episodeNumber === 'number' && item.episodeNumber >= 0
+            ? { episodeNumber: Math.trunc(item.episodeNumber) }
+            : {}),
+          ...(item.subtitle ? { subtitle: clampText(item.subtitle, 200) } : {}),
+          ...(item.posterPath !== undefined
+            ? { posterPath: item.posterPath ? clampText(item.posterPath, 200) : null }
+            : {}),
+          ...(item.year ? { year: clampText(item.year, 16) } : {}),
+        };
+        await setDoc(ref, payload);
+      }
+      setSyncError('');
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : 'Could not update your library.');
+    }
+  };
+
+  const toggleWatchlist = async (item: LibraryItemInput) => {
+    const current = libraryItems[item.itemKey];
+    await updateLibraryFlags(item, {
+      inWatchlist: !current?.inWatchlist,
+      watched: Boolean(current?.watched),
+    });
+  };
+
+  const toggleWatched = async (item: LibraryItemInput) => {
+    const current = libraryItems[item.itemKey];
+    await updateLibraryFlags(item, {
+      inWatchlist: Boolean(current?.inWatchlist),
+      watched: !current?.watched,
+    });
+  };
+
+  const signInWithEmail = async (email: string, password: string) => {
+    const auth = getFirebaseAuth();
+    await signInWithEmailAndPassword(auth, email.trim(), password);
+    setSyncError('');
+  };
+
+  const signUpWithEmail = async (email: string, password: string, displayName?: string) => {
+    const auth = getFirebaseAuth();
+    const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const cleanName = displayName?.trim() ? clampText(displayName, 120) : '';
+    if (cleanName) {
+      await updateProfile(credential.user, { displayName: cleanName });
+    }
+    const db = getFirebaseDb();
+    await setDoc(doc(db, 'users', credential.user.uid), {
+      displayName: cleanName || null,
+      updatedAt: Date.now(),
+    });
+    setSyncError('');
+  };
+
+  const signOutUser = async () => {
+    const auth = getFirebaseAuth();
+    await signOut(auth);
+    setSyncError('');
   };
 
   return (
     <LibraryContext.Provider
       value={{
+        user,
+        authLoading,
+        firebaseReady,
+        syncError,
+        clearSyncError: () => setSyncError(''),
+        ensureSignedIn,
         followedPeople,
         ratings,
+        libraryItems,
         isFollowingPerson,
         toggleFollowPerson,
         getRating,
         saveRating,
+        deleteRating,
+        getLibraryItem,
+        isInWatchlist,
+        isWatched,
+        toggleWatchlist,
+        toggleWatched,
+        signInWithEmail,
+        signUpWithEmail,
+        signOutUser,
       }}
     >
       {children}
+
+      <Modal
+        visible={authPromptVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAuthPromptVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIconWrap}>
+              <Ionicons name="person-circle-outline" size={30} color={colors.accent} />
+            </View>
+            <Text style={styles.modalTitle}>SIGN IN TO SAVE</Text>
+            <Text style={styles.modalBody}>
+              Sign in or create an account on the Profile tab to save your ratings, watchlist, watched progress, and followed people.
+            </Text>
+            <View style={styles.modalActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setAuthPromptVisible(false)}
+                style={styles.modalSecondaryBtn}
+              >
+                <Text style={styles.modalSecondaryText}>Not now</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setAuthPromptVisible(false);
+                  onNavigateToProfile?.();
+                }}
+                style={styles.modalPrimaryBtn}
+              >
+                <Text style={styles.modalPrimaryText}>Go to Profile</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </LibraryContext.Provider>
   );
 }
@@ -58,3 +447,64 @@ export function useLibrary() {
   }
   return ctx;
 }
+
+const styles = StyleSheet.create({
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(6,14,26,0.82)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.page,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: colors.surface,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: colors.line,
+    padding: spacing.page,
+    alignItems: 'center',
+  },
+  modalIconWrap: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  modalTitle: { color: colors.text, fontFamily: typography.displayFamily, fontSize: 24, letterSpacing: 0.8 },
+  modalBody: {
+    color: colors.muted,
+    fontFamily: typography.bodyFamily,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+    marginTop: 8,
+  },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 18, width: '100%' },
+  modalSecondaryBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: radius.control,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalSecondaryText: { color: colors.secondaryText, fontFamily: typography.boldFamily, fontSize: 13 },
+  modalPrimaryBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: radius.control,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalPrimaryText: { color: colors.accentInk, fontFamily: typography.boldFamily, fontSize: 13 },
+});

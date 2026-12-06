@@ -15,6 +15,7 @@ import { SourceSerif4_400Regular } from '@expo-google-fonts/source-serif-4';
 import { SpaceMono_400Regular } from '@expo-google-fonts/space-mono';
 import { LibraryProvider } from './src/library';
 import { colors, radius, typography } from './src/theme';
+import ProfilePage from './src/ProfilePage';
 import SearchPage from './src/SearchPage';
 
 type Page = 'Home' | 'Search' | 'Calendar' | 'Profile';
@@ -104,7 +105,7 @@ export default function App() {
   if (!fontsLoaded) return null;
 
   return (
-    <LibraryProvider>
+    <LibraryProvider onNavigateToProfile={() => selectPage('Profile')}>
       <SafeAreaProvider>
         <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
           <StatusBar barStyle="light-content" />
@@ -133,6 +134,8 @@ export default function App() {
                       onSubscreenChange={setSubscreenOpen}
                       onCarouselInteracting={setCarouselInteracting}
                     />
+                  ) : page.name === 'Profile' ? (
+                    <ProfilePage />
                   ) : (
                     <ComingSoon page={page.name} />
                   )}

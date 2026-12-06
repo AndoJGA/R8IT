@@ -11,6 +11,13 @@ export type TraitScores = Partial<Record<TraitKey, number>>;
 export type RatingEntry = {
   targetKey: string;
   title: string;
+  subtitle?: string;
+  mediaType?: 'movie' | 'tv' | 'episode';
+  tmdbId?: number;
+  showId?: number;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  posterPath?: string | null;
   isComedy: boolean;
   traits: TraitScores;
   score: number;

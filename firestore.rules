@@ -1,0 +1,237 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Note: Subcollections under users/{uid} do not require the optional
+    // users/{uid} profile document to exist first.
+    //
+    // 1. Collection: users/{uid} (optional profile document)
+    //    Document ID: {uid} (Firebase Auth UID)
+    //    Fields:
+    //      - displayName: string | null (optional, max 120 chars)
+    //      - updatedAt: number (required, > 0)
+    //
+    // 2. Collection: users/{uid}/ratings/{targetKey}
+    //    Document ID: {targetKey} (e.g., "movie-550" or "episode-1399-s1-e1")
+    //    Fields:
+    //      - targetKey: string (required, 1..64 chars, must match {targetKey})
+    //      - title: string (required, 1..200 chars)
+    //      - subtitle: string (optional, max 200 chars)
+    //      - mediaType: string (optional, 'movie' | 'tv' | 'episode')
+    //      - tmdbId: int (optional, > 0)
+    //      - showId: int (optional, > 0)
+    //      - seasonNumber: int (optional, >= 0; 0 = TMDB Specials)
+    //      - episodeNumber: int (optional, >= 0)
+    //      - posterPath: string | null (optional, max 200 chars)
+    //      - isComedy: bool (required)
+    //      - traits: map (required, non-empty, keys subset of
+    //          ['enjoyment', 'funny', 'story', 'visuals', 'audio', 'pacing'],
+    //          values number in 0..10)
+    //      - score: number (required, 0..100)
+    //      - updatedAt: number (required, > 0)
+    //
+    // 3. Collection: users/{uid}/follows/{personDocId}
+    //    Document ID: {personDocId} (stringified positive TMDB person ID)
+    //    Fields:
+    //      - personId: int (required, > 0, string(personId) == {personDocId})
+    //      - name: string (required, 1..120 chars)
+    //      - profilePath: string | null (optional, max 200 chars)
+    //      - department: string (optional, max 80 chars)
+    //      - followedAt: number (required, > 0)
+    //
+    // 4. Collection: users/{uid}/library/{itemKey}
+    //    Document ID: {itemKey} (e.g., "movie-550", "tv-1399", "episode-1399-s1-e1")
+    //    Fields:
+    //      - itemKey: string (required, 1..64 chars, must match {itemKey})
+    //      - mediaType: string (required, 'movie' | 'tv' | 'episode')
+    //      - tmdbId: int (required, > 0)
+    //      - showId: int (optional, > 0)
+    //      - seasonNumber: int (optional, >= 0; 0 = TMDB Specials)
+    //      - episodeNumber: int (optional, >= 0)
+    //      - title: string (required, 1..200 chars)
+    //      - subtitle: string (optional, max 200 chars)
+    //      - posterPath: string | null (optional, max 200 chars)
+    //      - year: string (optional, max 16 chars)
+    //      - inWatchlist: bool (required)
+    //      - watched: bool (required)
+    //      - updatedAt: number (required, > 0)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNullableString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalInt(data, field, minVal) {
+      return !(field in data) ||
+             (data[field] is int && data[field] >= minVal);
+    }
+
+    function isPositiveNumber(val) {
+      return val is number && val > 0;
+    }
+
+    function isValidMediaType(val) {
+      return val is string && val in ['movie', 'tv', 'episode'];
+    }
+
+    function isValidTraitValue(traits, key) {
+      return !(key in traits) ||
+             (traits[key] is number && traits[key] >= 0 && traits[key] <= 10);
+    }
+
+    function isValidTraitsMap(traits) {
+      return traits is map &&
+             traits.keys().hasOnly([
+               'enjoyment', 'funny', 'story', 'visuals', 'audio', 'pacing'
+             ]) &&
+             traits.size() > 0 &&
+             isValidTraitValue(traits, 'enjoyment') &&
+             isValidTraitValue(traits, 'funny') &&
+             isValidTraitValue(traits, 'story') &&
+             isValidTraitValue(traits, 'visuals') &&
+             isValidTraitValue(traits, 'audio') &&
+             isValidTraitValue(traits, 'pacing');
+    }
+
+    // ===============================================================
+    // Domain Validators (Called on both create and update)
+    // ===============================================================
+
+    function isValidUserProfile(data) {
+      return hasOnlyAllowedFields(['displayName', 'updatedAt']) &&
+             hasRequiredFields(['updatedAt']) &&
+             isValidOptionalNullableString(data, 'displayName', 120) &&
+             isPositiveNumber(data.updatedAt);
+    }
+
+    function isValidRating(data, targetKey) {
+      return hasOnlyAllowedFields([
+               'targetKey', 'title', 'subtitle', 'mediaType', 'tmdbId',
+               'showId', 'seasonNumber', 'episodeNumber', 'posterPath',
+               'isComedy', 'traits', 'score', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'targetKey', 'title', 'isComedy', 'traits', 'score', 'updatedAt'
+             ]) &&
+             isNonEmptyString(data.targetKey, 64) &&
+             data.targetKey == targetKey &&
+             isNonEmptyString(data.title, 200) &&
+             isValidOptionalString(data, 'subtitle', 200) &&
+             (!('mediaType' in data) || isValidMediaType(data.mediaType)) &&
+             isValidOptionalInt(data, 'tmdbId', 1) &&
+             isValidOptionalInt(data, 'showId', 1) &&
+             isValidOptionalInt(data, 'seasonNumber', 0) &&
+             isValidOptionalInt(data, 'episodeNumber', 0) &&
+             isValidOptionalNullableString(data, 'posterPath', 200) &&
+             data.isComedy is bool &&
+             isValidTraitsMap(data.traits) &&
+             data.score is number && data.score >= 0 && data.score <= 100 &&
+             isPositiveNumber(data.updatedAt);
+    }
+
+    function isValidFollow(data, personDocId) {
+      return hasOnlyAllowedFields([
+               'personId', 'name', 'profilePath', 'department', 'followedAt'
+             ]) &&
+             hasRequiredFields(['personId', 'name', 'followedAt']) &&
+             data.personId is int &&
+             data.personId > 0 &&
+             string(data.personId) == personDocId &&
+             isNonEmptyString(data.name, 120) &&
+             isValidOptionalNullableString(data, 'profilePath', 200) &&
+             isValidOptionalString(data, 'department', 80) &&
+             isPositiveNumber(data.followedAt);
+    }
+
+    function isValidLibraryItem(data, itemKey) {
+      return hasOnlyAllowedFields([
+               'itemKey', 'mediaType', 'tmdbId', 'showId', 'seasonNumber',
+               'episodeNumber', 'title', 'subtitle', 'posterPath', 'year',
+               'inWatchlist', 'watched', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'itemKey', 'mediaType', 'tmdbId', 'title',
+               'inWatchlist', 'watched', 'updatedAt'
+             ]) &&
+             isNonEmptyString(data.itemKey, 64) &&
+             data.itemKey == itemKey &&
+             isValidMediaType(data.mediaType) &&
+             data.tmdbId is int && data.tmdbId > 0 &&
+             isValidOptionalInt(data, 'showId', 1) &&
+             isValidOptionalInt(data, 'seasonNumber', 0) &&
+             isValidOptionalInt(data, 'episodeNumber', 0) &&
+             isNonEmptyString(data.title, 200) &&
+             isValidOptionalString(data, 'subtitle', 200) &&
+             isValidOptionalNullableString(data, 'posterPath', 200) &&
+             isValidOptionalString(data, 'year', 16) &&
+             data.inWatchlist is bool &&
+             data.watched is bool &&
+             isPositiveNumber(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Default Deny & User-Scoped Rules
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /users/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && isValidUserProfile(request.resource.data);
+
+      match /ratings/{targetKey} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && isValidRating(request.resource.data, targetKey);
+      }
+
+      match /follows/{personDocId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && isValidFollow(request.resource.data, personDocId);
+      }
+
+      match /library/{itemKey} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && isValidLibraryItem(request.resource.data, itemKey);
+      }
+    }
+  }
+}
