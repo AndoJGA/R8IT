@@ -18,6 +18,7 @@ export type SearchItem = {
   known_for?: SearchItem[];
   backdrop_path?: string | null;
   overview?: string;
+  popularity?: number;
 };
 
 export type Credit = {
@@ -31,29 +32,80 @@ export type Credit = {
   first_air_date?: string;
   character?: string;
   job?: string;
+  department?: string;
+  known_for_department?: string;
+  vote_average?: number;
+};
+
+export type Creator = {
+  id: number;
+  name: string;
+  profile_path?: string | null;
+};
+
+export type LogoImage = {
+  file_path: string;
+  iso_639_1: string | null;
+  vote_average: number;
+  aspect_ratio?: number;
+  width?: number;
+  height?: number;
 };
 
 export type Details = SearchItem & {
   overview?: string;
   biography?: string;
   tagline?: string;
+  status?: string;
   runtime?: number;
   episode_run_time?: number[];
   number_of_episodes?: number;
   number_of_seasons?: number;
+  last_air_date?: string;
   birthday?: string;
   place_of_birth?: string;
   genres?: { id: number; name: string }[];
-  images?: { logos?: { file_path: string; iso_639_1: string | null; vote_average: number }[] };
+  created_by?: Creator[];
+  images?: { logos?: LogoImage[] };
   credits?: { cast?: Credit[]; crew?: Credit[] };
   combined_credits?: { cast?: Credit[]; crew?: Credit[] };
   seasons?: SeasonSummary[];
 };
 
 export type SeasonSummary = { id: number; season_number: number; name: string; poster_path?: string | null; episode_count: number; air_date?: string };
-export type Episode = { id: number; name: string; episode_number: number; still_path?: string | null; overview?: string; air_date?: string; runtime?: number; vote_average?: number };
-export type SeasonDetails = { name: string; season_number: number; overview?: string; poster_path?: string | null; episodes: Episode[] };
-export type GenreSelection = { id: number; name: string; mediaType: 'movie' | 'tv' };
+export type Episode = {
+  id: number;
+  name: string;
+  episode_number: number;
+  season_number?: number;
+  still_path?: string | null;
+  overview?: string;
+  air_date?: string;
+  runtime?: number;
+  vote_average?: number;
+  guest_stars?: Credit[];
+  crew?: Credit[];
+};
+export type SeasonDetails = { name: string; season_number: number; overview?: string; poster_path?: string | null; air_date?: string; episodes: Episode[] };
+export type GenreSelection = {
+  id: number;
+  tvId?: number;
+  name: string;
+  mediaType: 'all' | 'movie' | 'tv';
+  iconKey?: string;
+};
+
+export const DISCOVERY_GENRES: GenreSelection[] = [
+  { id: 28, tvId: 10759, name: 'Action & Adventure', mediaType: 'all', iconKey: 'action' },
+  { id: 35, tvId: 35, name: 'Comedy', mediaType: 'all', iconKey: 'comedy' },
+  { id: 18, tvId: 18, name: 'Drama', mediaType: 'all', iconKey: 'drama' },
+  { id: 878, tvId: 10765, name: 'Sci-Fi & Fantasy', mediaType: 'all', iconKey: 'scifi' },
+  { id: 80, tvId: 80, name: 'Crime', mediaType: 'all', iconKey: 'crime' },
+  { id: 9648, tvId: 9648, name: 'Mystery', mediaType: 'all', iconKey: 'mystery' },
+  { id: 16, tvId: 16, name: 'Animation', mediaType: 'all', iconKey: 'animation' },
+  { id: 99, tvId: 99, name: 'Documentary', mediaType: 'all', iconKey: 'documentary' },
+  { id: 10751, tvId: 10751, name: 'Family', mediaType: 'all', iconKey: 'family' },
+];
 
 type ResultPage = { results: SearchItem[]; total_pages: number };
 
@@ -86,16 +138,30 @@ export async function searchTitles(query: string) {
     .filter((item) => item.media_type === 'person' ? Boolean(item.profile_path) : Boolean(item.poster_path));
 }
 
+export async function loadTrending() {
+  const response = await get<ResultPage>('/trending/all/week', { language: 'en-US', page: '1' });
+  return response.results
+    .filter((item) => item.media_type === 'person' ? Boolean(item.profile_path) : Boolean(item.poster_path));
+}
+
 export async function loadDetails(item: SearchItem) {
   const append = item.media_type === 'person' ? 'combined_credits,images' : 'credits,images';
-  return get<Details>(`/${item.media_type}/${item.id}`, {
+  const details = await get<Details>(`/${item.media_type}/${item.id}`, {
     append_to_response: append,
     include_image_language: 'en,null',
   });
+  return { ...details, media_type: item.media_type };
 }
 
 export async function loadSeason(showId: number, seasonNumber: number) {
   return get<SeasonDetails>(`/tv/${showId}/season/${seasonNumber}`, { language: 'en-US' });
+}
+
+export async function loadEpisode(showId: number, seasonNumber: number, episodeNumber: number) {
+  return get<Episode>(`/tv/${showId}/season/${seasonNumber}/episode/${episodeNumber}`, {
+    language: 'en-US',
+    append_to_response: 'credits',
+  });
 }
 
 export async function loadRecommendations(item: SearchItem) {
@@ -106,15 +172,26 @@ export async function loadRecommendations(item: SearchItem) {
     .map((entry) => ({ ...entry, media_type: item.media_type }));
 }
 
-export async function loadGenreItems(genre: GenreSelection) {
-  const response = await get<ResultPage>(`/discover/${genre.mediaType}`, {
-    with_genres: String(genre.id),
+async function discoverGenreByMedia(mediaType: 'movie' | 'tv', genreId: number) {
+  const response = await get<ResultPage>(`/discover/${mediaType}`, {
+    with_genres: String(genreId),
     sort_by: 'popularity.desc',
     include_adult: 'false',
     language: 'en-US',
     page: '1',
   });
-  return response.results.filter((entry) => Boolean(entry.poster_path)).map((entry) => ({ ...entry, media_type: genre.mediaType }));
+  return response.results.filter((entry) => Boolean(entry.poster_path)).map((entry) => ({ ...entry, media_type: mediaType }));
+}
+
+export async function loadGenreItems(genre: GenreSelection) {
+  if (genre.mediaType === 'all') {
+    const [movies, shows] = await Promise.all([
+      discoverGenreByMedia('movie', genre.id),
+      discoverGenreByMedia('tv', genre.tvId ?? genre.id),
+    ]);
+    return [...movies, ...shows].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  }
+  return discoverGenreByMedia(genre.mediaType, genre.id);
 }
 
 export function imagePath(path?: string | null, size = 'w500') {
@@ -138,4 +215,89 @@ export function categoryFor(item: SearchItem) {
   if (item.media_type === 'movie') return 'MOVIE';
   if (item.media_type === 'tv') return 'SERIES';
   return item.known_for_department === 'Directing' ? 'DIRECTOR' : 'ACTOR';
+}
+
+export function formatRuntime(minutes?: number) {
+  if (!minutes || minutes <= 0) return '';
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (!hours) return `${mins}m`;
+  return mins ? `${hours}h ${mins}m` : `${hours}h`;
+}
+
+export function creditToSearchItem(credit: Credit): SearchItem {
+  const mediaType: MediaType = credit.media_type ?? (credit.title ? 'movie' : credit.first_air_date ? 'tv' : 'person');
+  return {
+    id: credit.id,
+    media_type: mediaType,
+    title: credit.title,
+    name: credit.name,
+    poster_path: credit.poster_path,
+    profile_path: credit.profile_path,
+    release_date: credit.release_date,
+    first_air_date: credit.first_air_date,
+    vote_average: credit.vote_average,
+    known_for_department: credit.known_for_department ?? (credit.job === 'Director' ? 'Directing' : undefined),
+  };
+}
+
+function dedupeCreditsByMedia(credits: Credit[]) {
+  const seen = new Set<string>();
+  return credits.filter((credit) => {
+    const mediaType = credit.media_type ?? (credit.title ? 'movie' : 'tv');
+    const key = `${mediaType}-${credit.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function sortCreditsByDate(credits: Credit[]) {
+  return [...credits].sort((a, b) => {
+    const dateA = a.release_date ?? a.first_air_date ?? '';
+    const dateB = b.release_date ?? b.first_air_date ?? '';
+    return dateB.localeCompare(dateA);
+  });
+}
+
+export function getPersonActingCredits(details: Details) {
+  const cast = (details.combined_credits?.cast ?? []).filter((entry) => Boolean(entry.poster_path));
+  return sortCreditsByDate(dedupeCreditsByMedia(cast));
+}
+
+export function getPersonDirectedCredits(details: Details) {
+  const directed = (details.combined_credits?.crew ?? [])
+    .filter((entry) => entry.job === 'Director' && Boolean(entry.poster_path));
+  return sortCreditsByDate(dedupeCreditsByMedia(directed));
+}
+
+export function getTitleDirectors(details: Details): Credit[] {
+  const crew = details.credits?.crew ?? [];
+  return crew.filter((member) => member.job === 'Director');
+}
+
+export function getTitleLogo(details: Details): { uri: string; aspectRatio: number } | undefined {
+  const logos = (details.images?.logos ?? []).filter(
+    (logo) => Boolean(logo.file_path) && !logo.file_path.toLowerCase().endsWith('.svg'),
+  );
+  if (logos.length === 0) return undefined;
+
+  const rank = (iso: string | null) => (iso === 'en' ? 0 : iso === null ? 1 : 2);
+  const sorted = [...logos].sort((a, b) => {
+    const langDiff = rank(a.iso_639_1) - rank(b.iso_639_1);
+    if (langDiff !== 0) return langDiff;
+    return (b.vote_average ?? 0) - (a.vote_average ?? 0);
+  });
+
+  const best = sorted[0];
+  const uri = imagePath(best.file_path, 'w500');
+  if (!uri) return undefined;
+
+  const ratio =
+    best.aspect_ratio && best.aspect_ratio > 0
+      ? best.aspect_ratio
+      : best.width && best.height && best.height > 0
+        ? best.width / best.height
+        : 2.6;
+  return { uri, aspectRatio: Math.max(1.2, Math.min(5, ratio)) };
 }

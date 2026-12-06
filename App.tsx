@@ -13,7 +13,8 @@ import { Manrope_400Regular, Manrope_700Bold } from '@expo-google-fonts/manrope'
 import { IBMPlexMono_400Regular } from '@expo-google-fonts/ibm-plex-mono';
 import { SourceSerif4_400Regular } from '@expo-google-fonts/source-serif-4';
 import { SpaceMono_400Regular } from '@expo-google-fonts/space-mono';
-import { colors, radius, spacing, typography } from './src/theme';
+import { LibraryProvider } from './src/library';
+import { colors, radius, typography } from './src/theme';
 import SearchPage from './src/SearchPage';
 
 type Page = 'Home' | 'Search' | 'Calendar' | 'Profile';
@@ -65,6 +66,8 @@ function NavigationBar({ selected, onChange }: { selected: Page; onChange: (page
 export default function App() {
   const [selected, setSelected] = useState<Page>('Search');
   const [pageWidth, setPageWidth] = useState(0);
+  const [subscreenOpen, setSubscreenOpen] = useState(false);
+  const [carouselInteracting, setCarouselInteracting] = useState(false);
   const pagerRef = useRef<ScrollViewInstance | null>(null);
   const [fontsLoaded] = useFonts({
     R8ITBebas: BebasNeue_400Regular,
@@ -77,7 +80,7 @@ export default function App() {
     R8ITSora: Sora_400Regular,
     R8ITManrope: Manrope_400Regular,
     R8ITManropeBold: Manrope_700Bold,
-    R8ITMono: IBMPlexMono_400Regular,
+    R8ITIBMPlexMono: IBMPlexMono_400Regular,
     R8ITSerif: SourceSerif4_400Regular,
   });
 
@@ -86,6 +89,10 @@ export default function App() {
       pagerRef.current?.scrollTo({ x: pageWidth * pages.findIndex((page) => page.name === selected), animated: false });
     }
   }, [pageWidth]);
+
+  useEffect(() => {
+    setCarouselInteracting(false);
+  }, [selected, subscreenOpen]);
 
   const selectPage = (page: Page) => {
     setSelected(page);
@@ -97,30 +104,46 @@ export default function App() {
   if (!fontsLoaded) return null;
 
   return (
-    <SafeAreaProvider>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
-        <StatusBar barStyle="light-content" />
-        <View style={styles.app}>
-          <ScrollView
-            ref={pagerRef}
-            horizontal
-            pagingEnabled
-            bounces={false}
-            showsHorizontalScrollIndicator={false}
-            onLayout={(event) => setPageWidth(event.nativeEvent.layout.width)}
-            onMomentumScrollEnd={(event) => {
-              if (pageWidth <= 0) return;
-              const index = Math.max(0, Math.min(pages.length - 1, Math.round(event.nativeEvent.contentOffset.x / pageWidth)));
-              setSelected(pages[index].name);
-            }}
-            style={styles.pager}
-          >
-            {pages.map((page) => <View key={page.name} style={[styles.pagePanel, { width: pageWidth || 1 }]}>{page.name === 'Search' ? <SearchPage /> : <ComingSoon page={page.name} />}</View>)}
-          </ScrollView>
-          <NavigationBar selected={selected} onChange={selectPage} />
-        </View>
-      </SafeAreaView>
-    </SafeAreaProvider>
+    <LibraryProvider>
+      <SafeAreaProvider>
+        <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
+          <StatusBar barStyle="light-content" />
+          <View style={styles.app}>
+            <ScrollView
+              ref={pagerRef}
+              horizontal
+              pagingEnabled
+              nestedScrollEnabled
+              scrollEnabled={!subscreenOpen && !carouselInteracting}
+              bounces={false}
+              showsHorizontalScrollIndicator={false}
+              onLayout={(event) => setPageWidth(event.nativeEvent.layout.width)}
+              onMomentumScrollEnd={(event) => {
+                if (pageWidth <= 0) return;
+                const index = Math.max(0, Math.min(pages.length - 1, Math.round(event.nativeEvent.contentOffset.x / pageWidth)));
+                setSelected(pages[index].name);
+              }}
+              style={styles.pager}
+            >
+              {pages.map((page) => (
+                <View key={page.name} style={[styles.pagePanel, { width: pageWidth || 1 }]}>
+                  {page.name === 'Search' ? (
+                    <SearchPage
+                      isActive={selected === 'Search'}
+                      onSubscreenChange={setSubscreenOpen}
+                      onCarouselInteracting={setCarouselInteracting}
+                    />
+                  ) : (
+                    <ComingSoon page={page.name} />
+                  )}
+                </View>
+              ))}
+            </ScrollView>
+            <NavigationBar selected={selected} onChange={selectPage} />
+          </View>
+        </SafeAreaView>
+      </SafeAreaProvider>
+    </LibraryProvider>
   );
 }
 
@@ -132,7 +155,6 @@ const styles = StyleSheet.create({
   content: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 52 },
   orbit: { width: 148, height: 148, borderRadius: 74, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.line, marginBottom: 29 },
   orbitDot: { position: 'absolute', top: 13, right: 16, width: 17, height: 17, borderRadius: 9, backgroundColor: colors.accent },
-  pageSymbol: { color: colors.accent, fontSize: 58, lineHeight: 70, fontWeight: '400' },
   kicker: { color: colors.accent, fontFamily: typography.labelFamily, fontSize: typography.caption, letterSpacing: 1.4 },
   title: { color: colors.text, fontFamily: typography.displayFamily, fontSize: typography.display, marginTop: 12, letterSpacing: 1.1 },
   divider: { width: 34, height: 3, borderRadius: 2, backgroundColor: colors.accent, marginTop: 17 },
