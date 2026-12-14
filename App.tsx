@@ -15,6 +15,7 @@ import { SourceSerif4_400Regular } from '@expo-google-fonts/source-serif-4';
 import { SpaceMono_400Regular } from '@expo-google-fonts/space-mono';
 import { LibraryProvider } from './src/library';
 import { colors, radius, typography } from './src/theme';
+import CalendarPage from './src/CalendarPage';
 import HomePage from './src/HomePage';
 import ProfilePage from './src/ProfilePage';
 import SearchPage from './src/SearchPage';
@@ -71,6 +72,7 @@ export default function App() {
   const [subscreenOpen, setSubscreenOpen] = useState(false);
   const [carouselInteracting, setCarouselInteracting] = useState(false);
   const [homeResetNonce, setHomeResetNonce] = useState(0);
+  const [calendarResetNonce, setCalendarResetNonce] = useState(0);
   const [searchResetNonce, setSearchResetNonce] = useState(0);
   const pagerRef = useRef<ScrollViewInstance | null>(null);
   const [fontsLoaded] = useFonts({
@@ -101,6 +103,10 @@ export default function App() {
   const selectPage = (page: Page) => {
     if (page === 'Home' && selected === 'Home') {
       setHomeResetNonce((count) => count + 1);
+      return;
+    }
+    if (page === 'Calendar' && selected === 'Calendar') {
+      setCalendarResetNonce((count) => count + 1);
       return;
     }
     if (page === 'Search' && selected === 'Search') {
@@ -153,6 +159,12 @@ export default function App() {
                       resetTrigger={searchResetNonce}
                       onSubscreenChange={setSubscreenOpen}
                       onCarouselInteracting={setCarouselInteracting}
+                    />
+                  ) : page.name === 'Calendar' ? (
+                    <CalendarPage
+                      isActive={selected === 'Calendar'}
+                      resetTrigger={calendarResetNonce}
+                      onSubscreenChange={setSubscreenOpen}
                     />
                   ) : page.name === 'Profile' ? (
                     <ProfilePage />
