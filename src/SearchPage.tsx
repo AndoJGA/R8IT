@@ -55,7 +55,7 @@ function filterByCategory(items: SearchItem[], category: Category) {
   });
 }
 
-function GenreBrowsePage({
+export function GenreBrowsePage({
   genre,
   onBack,
   onSelectItem,

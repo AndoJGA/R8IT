@@ -15,6 +15,7 @@ import { SourceSerif4_400Regular } from '@expo-google-fonts/source-serif-4';
 import { SpaceMono_400Regular } from '@expo-google-fonts/space-mono';
 import { LibraryProvider } from './src/library';
 import { colors, radius, typography } from './src/theme';
+import HomePage from './src/HomePage';
 import ProfilePage from './src/ProfilePage';
 import SearchPage from './src/SearchPage';
 
@@ -69,6 +70,7 @@ export default function App() {
   const [pageWidth, setPageWidth] = useState(0);
   const [subscreenOpen, setSubscreenOpen] = useState(false);
   const [carouselInteracting, setCarouselInteracting] = useState(false);
+  const [homeResetNonce, setHomeResetNonce] = useState(0);
   const [searchResetNonce, setSearchResetNonce] = useState(0);
   const pagerRef = useRef<ScrollViewInstance | null>(null);
   const [fontsLoaded] = useFonts({
@@ -97,6 +99,10 @@ export default function App() {
   }, [selected, subscreenOpen]);
 
   const selectPage = (page: Page) => {
+    if (page === 'Home' && selected === 'Home') {
+      setHomeResetNonce((count) => count + 1);
+      return;
+    }
     if (page === 'Search' && selected === 'Search') {
       setSearchResetNonce((count) => count + 1);
       return;
@@ -133,7 +139,15 @@ export default function App() {
             >
               {pages.map((page) => (
                 <View key={page.name} style={[styles.pagePanel, { width: pageWidth || 1 }]}>
-                  {page.name === 'Search' ? (
+                  {page.name === 'Home' ? (
+                    <HomePage
+                      isActive={selected === 'Home'}
+                      resetTrigger={homeResetNonce}
+                      onSubscreenChange={setSubscreenOpen}
+                      onCarouselInteracting={setCarouselInteracting}
+                      onNavigateToSearch={() => selectPage('Search')}
+                    />
+                  ) : page.name === 'Search' ? (
                     <SearchPage
                       isActive={selected === 'Search'}
                       resetTrigger={searchResetNonce}

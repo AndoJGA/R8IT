@@ -166,6 +166,13 @@ export async function loadRecommendations(item: SearchItem) {
     .map((entry) => ({ ...entry, media_type: item.media_type }));
 }
 
+export async function loadTrending() {
+  const response = await get<ResultPage>('/trending/all/week', { language: 'en-US', page: '1' });
+  return response.results.filter(
+    (entry) => (entry.media_type === 'movie' || entry.media_type === 'tv') && Boolean(entry.poster_path),
+  );
+}
+
 async function discoverGenreByMedia(mediaType: 'movie' | 'tv', genreId: number) {
   const response = await get<ResultPage>(`/discover/${mediaType}`, {
     with_genres: String(genreId),
