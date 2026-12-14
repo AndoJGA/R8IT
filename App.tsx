@@ -65,7 +65,7 @@ function NavigationBar({ selected, onChange }: { selected: Page; onChange: (page
 }
 
 export default function App() {
-  const [selected, setSelected] = useState<Page>('Search');
+  const [selected, setSelected] = useState<Page>('Home');
   const [pageWidth, setPageWidth] = useState(0);
   const [subscreenOpen, setSubscreenOpen] = useState(false);
   const [carouselInteracting, setCarouselInteracting] = useState(false);
