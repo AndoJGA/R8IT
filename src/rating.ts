@@ -41,7 +41,8 @@ export const STANDARD_TRAITS: TraitDefinition[] = [
 
 export function isComedyGenre(genres?: { id?: number; name: string }[]): boolean {
   if (!genres || genres.length === 0) return false;
-  return genres.some((genre) => genre.name.toLowerCase() === 'comedy' || genre.id === 35);
+  const first = genres[0];
+  return first.name.toLowerCase() === 'comedy' || first.id === 35;
 }
 
 export function getTraitDefinitions(isComedy: boolean): TraitDefinition[] {
