@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
@@ -84,6 +85,7 @@ type LibraryContextValue = {
   toggleWatched: (item: LibraryItemInput) => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string, displayName?: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
   signOutUser: () => Promise<void>;
 };
 
@@ -364,6 +366,11 @@ export function LibraryProvider({
     setSyncError('');
   };
 
+  const resetPassword = async (email: string) => {
+    const auth = getFirebaseAuth();
+    await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+  };
+
   const signOutUser = async () => {
     const auth = getFirebaseAuth();
     await signOut(auth);
@@ -394,6 +401,7 @@ export function LibraryProvider({
         toggleWatched,
         signInWithEmail,
         signUpWithEmail,
+        resetPassword,
         signOutUser,
       }}
     >

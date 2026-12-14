@@ -24,13 +24,14 @@ type ProfileSection = 'Watchlist' | 'Watched' | 'Ratings' | 'Following';
 const sections: ProfileSection[] = ['Watchlist', 'Watched', 'Ratings', 'Following'];
 
 function AuthScreen() {
-  const { firebaseReady, signInWithEmail, signUpWithEmail } = useLibrary();
+  const { firebaseReady, signInWithEmail, signUpWithEmail, resetPassword } = useLibrary();
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const handleSubmit = async () => {
     if (!firebaseReady) {
@@ -48,12 +49,35 @@ function AuthScreen() {
 
     setSubmitting(true);
     setError('');
+    setNotice('');
     try {
       if (mode === 'signin') {
         await signInWithEmail(email, password);
       } else {
         await signUpWithEmail(email, password, displayName);
       }
+    } catch (reason: unknown) {
+      setError(formatFirebaseAuthError(reason));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    if (!firebaseReady) {
+      setError('Firebase configuration is missing in .env.');
+      return;
+    }
+    if (!email.trim()) {
+      setError('Enter your email address above first.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    setNotice('');
+    try {
+      await resetPassword(email);
+      setNotice('Password reset email sent. Check your inbox.');
     } catch (reason: unknown) {
       setError(formatFirebaseAuthError(reason));
     } finally {
@@ -141,10 +165,28 @@ function AuthScreen() {
             />
           </View>
 
+          {mode === 'signin' ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={submitting}
+              onPress={() => void handleForgotPassword()}
+              style={styles.forgotBtn}
+            >
+              <Text style={styles.forgotText}>Forgot password?</Text>
+            </Pressable>
+          ) : null}
+
           {error ? (
             <View style={styles.errorBox}>
               <Ionicons name="alert-circle-outline" size={16} color={colors.warmText} />
               <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
+
+          {notice ? (
+            <View style={styles.noticeBox}>
+              <Ionicons name="checkmark-circle-outline" size={16} color={colors.accent} />
+              <Text style={styles.noticeText}>{notice}</Text>
             </View>
           ) : null}
 
@@ -573,6 +615,31 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontFamily: typography.bodyFamily,
     fontSize: 14,
+  },
+  forgotBtn: {
+    alignSelf: 'flex-end',
+    paddingVertical: 2,
+  },
+  forgotText: {
+    color: colors.accent,
+    fontFamily: typography.boldFamily,
+    fontSize: 12,
+  },
+  noticeBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: 'rgba(216,190,131,0.12)',
+    borderWidth: 1,
+    borderColor: colors.accent,
+  },
+  noticeText: {
+    flex: 1,
+    color: colors.text,
+    fontFamily: typography.bodyFamily,
+    fontSize: 13,
   },
   errorBox: {
     flexDirection: 'row',
