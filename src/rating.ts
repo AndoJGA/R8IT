@@ -108,18 +108,29 @@ export function computeSeasonRollup(
   return Math.round((sum / episodes.length) * 10) / 10;
 }
 
+export function computeSeasonEpisodeRollup(
+  ratings: Record<string, RatingEntry>,
+  showId: number,
+  seasonNumber: number,
+  episodeNumbers?: number[],
+): number | null {
+  const allowed = episodeNumbers ? new Set(episodeNumbers) : null;
+  const episodes = Object.values(ratings).filter((entry) =>
+    entry.mediaType === 'episode' && entry.showId === showId && entry.seasonNumber === seasonNumber &&
+    (!allowed || (typeof entry.episodeNumber === 'number' && allowed.has(entry.episodeNumber))),
+  );
+  if (episodes.length === 0) return null;
+  return Math.round((episodes.reduce((sum, entry) => sum + entry.score, 0) / episodes.length) * 10) / 10;
+}
+
 /**
- * Computes the average score (0-100) for a TV show from its rated episodes
- * (falling back to season entries if no individual episodes exist) without double-counting.
+ * Computes the average score (0-100) for a TV show from episode ratings only.
  */
 export function computeShowRollup(
   ratings: Record<string, RatingEntry>,
   showId: number,
 ): number | null {
-  const all = Object.values(ratings).filter((entry) => entry.showId === showId);
-  const episodes = all.filter((entry) => entry.mediaType === 'episode');
-  const source = episodes.length > 0 ? episodes : all.filter((entry) => entry.mediaType === 'season');
-  if (source.length === 0) return null;
-  const sum = source.reduce((acc, item) => acc + item.score, 0);
-  return Math.round((sum / source.length) * 10) / 10;
+  const episodes = Object.values(ratings).filter((entry) => entry.mediaType === 'episode' && entry.showId === showId);
+  if (episodes.length === 0) return null;
+  return Math.round((episodes.reduce((sum, item) => sum + item.score, 0) / episodes.length) * 10) / 10;
 }

@@ -45,6 +45,7 @@ type RatingModalProps = {
   existing?: RatingEntry;
   onClose: () => void;
   onSave: (entry: RatingEntry) => void;
+  onDelete?: (targetKey: string) => void;
   draft?: RatingDraft;
   onDraftChange?: (draft: RatingDraft | null) => void;
 };
@@ -73,7 +74,7 @@ function buildDrafts(isComedy: boolean, scores: TraitScores): Partial<Record<Tra
   return drafts;
 }
 
-export default function RatingModal({ target, existing, onClose, onSave, draft, onDraftChange }: RatingModalProps) {
+export default function RatingModal({ target, existing, onClose, onSave, onDelete, draft, onDraftChange }: RatingModalProps) {
   const isComedy = isComedyGenre(target?.genres);
   const [traits, setTraits] = useState<TraitScores>(() => createInitialTraits(isComedy, existing?.traits));
   const [drafts, setDrafts] = useState<Partial<Record<TraitKey, string>>>(() =>
@@ -242,6 +243,11 @@ export default function RatingModal({ target, existing, onClose, onSave, draft, 
             <Pressable accessibilityRole="button" onPress={onClose} style={styles.cancelBtn}>
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
+            {existing && onDelete ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Remove rating" onPress={() => { onDelete(existing.targetKey); onDraftChange?.(null); onClose(); }} style={styles.cancelBtn}>
+                <Text style={[styles.cancelText, { color: colors.warmText }]}>Remove</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               disabled={hasValidationError}

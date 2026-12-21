@@ -71,6 +71,7 @@ export type Details = SearchItem & {
   birthday?: string;
   place_of_birth?: string;
   genres?: { id: number; name: string }[];
+  networks?: { id: number; name: string }[];
   created_by?: Creator[];
   images?: { logos?: LogoImage[]; posters?: PosterImage[] };
   credits?: { cast?: Credit[]; crew?: Credit[] };
@@ -286,32 +287,50 @@ async function discoverGenreByMedia(mediaType: 'movie' | 'tv', genreId: number) 
     language: 'en-US',
     page: '1',
   });
-  return response.results.filter((entry) => Boolean(entry.poster_path) && isEligibleProduction({ ...entry, media_type: mediaType })).map((entry) => ({ ...entry, media_type: mediaType }));
+  const candidates = response.results.filter((entry) => Boolean(entry.poster_path)).map((entry) => ({ ...entry, media_type: mediaType }));
+  const eligible = await Promise.all(candidates.map(isEligibleWithDetails));
+  return candidates.filter((entry, index) => eligible[index]);
 }
 
-const EXCLUDED_TV_GENRES = new Set([10764, 10767, 10763, 10766, 10768]);
-const EXCLUDED_TV_NAME = /late.?night|talk show|award|music show|music program/i;
+const EXCLUDED_TV_GENRES = new Set([10764, 10767, 10763]);
+const EXCLUDED_TV_NAME = /late[\s-]?night|talk show|award(?:s)?(?: show| ceremony)?|music(?: show| program| video| awards?)|mtv|variety show|concert series/i;
+const EXCLUDED_TV_NETWORK = /\bmtv(?:2)?\b/i;
 const excludedShowIds = new Set<number>();
+const eligibleShowIds = new Set<number>();
 
 export function isEligibleProduction(item: SearchItem): boolean {
   if (item.media_type === 'person') return true;
   if (!item.poster_path) return false;
-  if (item.media_type === 'tv' && (excludedShowIds.has(item.id) || item.genre_ids?.some((id) => EXCLUDED_TV_GENRES.has(id)))) return false;
+  if (item.media_type !== 'tv') return true;
+  if (excludedShowIds.has(item.id) || item.genre_ids?.some((id) => EXCLUDED_TV_GENRES.has(id))) return false;
   return !EXCLUDED_TV_NAME.test(item.name ?? item.title ?? '');
 }
 
 export async function isEligibleWithDetails(item: SearchItem): Promise<boolean> {
   if (!isEligibleProduction(item)) return false;
-  if (item.media_type !== 'tv' || item.genre_ids) return true;
+  if (item.media_type !== 'tv') return true;
+  if (eligibleShowIds.has(item.id)) return true;
+  const cacheKey = `tv_eligibility_${item.id}`;
+  const cached = await loadCachedJson<boolean>(cacheKey);
+  if (cached !== null) {
+    if (!cached) excludedShowIds.add(item.id);
+    else eligibleShowIds.add(item.id);
+    return cached;
+  }
   try {
     const details = await get<Details>(`/tv/${item.id}`, { language: 'en-US' });
-    if (details.genres?.some((genre) => EXCLUDED_TV_GENRES.has(genre.id)) || EXCLUDED_TV_NAME.test(details.name ?? '')) {
+    const eligible = !details.genres?.some((genre) => EXCLUDED_TV_GENRES.has(genre.id)) &&
+      !EXCLUDED_TV_NAME.test(details.name ?? '') &&
+      !(details.networks ?? []).some((network) => EXCLUDED_TV_NETWORK.test(network.name));
+    await saveCachedJson(cacheKey, eligible);
+    if (!eligible) {
       excludedShowIds.add(item.id);
       return false;
     }
+    eligibleShowIds.add(item.id);
     return true;
   } catch {
-    return true;
+    return false;
   }
 }
 

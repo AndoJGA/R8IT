@@ -108,6 +108,7 @@ export default function HomePage({
     ensureSignedIn,
     getRating,
     saveRating,
+    deleteRating,
     isInWatchlist,
     toggleWatchlist,
   } = useLibrary();
@@ -384,6 +385,7 @@ export default function HomePage({
                 const libraryKey = isShow ? showLibraryKey(item.id) : movieLibraryKey(item.id);
                 const inWatchlist = isInWatchlist(libraryKey);
                 const userRating = getRating(isShow ? showRatingKey(item.id) : movieRatingKey(item.id));
+                const isRated = Boolean(userRating) || (isShow && computeShowRollup(ratings, item.id) !== null);
                 const libraryInput = {
                   itemKey: libraryKey,
                   mediaType: (isShow ? 'tv' : 'movie') as 'movie' | 'tv',
@@ -441,7 +443,7 @@ export default function HomePage({
                         <View style={styles.heroActions}>
                           <Pressable
                             accessibilityRole="button"
-                            accessibilityLabel={inWatchlist ? 'Remove from watchlist' : 'Add to watchlist'}
+                            accessibilityLabel={isRated ? 'Rated title' : inWatchlist ? 'Remove from watchlist' : 'Add to watchlist'}
                             onPress={(event) => {
                               event.stopPropagation();
                               void toggleWatchlist(libraryInput);
@@ -451,23 +453,23 @@ export default function HomePage({
                             <Ionicons
                               name={inWatchlist ? 'bookmark' : 'bookmark-outline'}
                               size={15}
-                              color={inWatchlist ? colors.accentInk : colors.text}
+                              color={isRated ? colors.muted : inWatchlist ? colors.accentInk : colors.text}
                             />
-                            <Text style={[styles.actionBtnText, inWatchlist && styles.actionBtnTextActive]}>
+                            <Text style={[styles.actionBtnText, inWatchlist && styles.actionBtnTextActive, isRated && { color: colors.muted }]}>
                               Watchlist
                             </Text>
                           </Pressable>
 
-                          <Pressable
+                          {!isShow ? <Pressable
                             accessibilityRole="button"
                             accessibilityLabel={userRating ? `Rated ${userRating.score}` : 'Rate title'}
                             onPress={(event) => {
                               event.stopPropagation();
                               openRating({
-                                targetKey: isShow ? showRatingKey(item.id) : movieRatingKey(item.id),
+                                targetKey: movieRatingKey(item.id),
                                 title: displayTitle(item),
                                 subtitle: year || undefined,
-                                mediaType: isShow ? 'tv' : 'movie',
+                                mediaType: 'movie',
                                 tmdbId: item.id,
                                 posterPath: item.poster_path ?? null,
                                 genres: item.genres,
@@ -475,15 +477,9 @@ export default function HomePage({
                             }}
                             style={[styles.actionBtn, userRating && styles.actionBtnActive]}
                           >
-                            <Ionicons
-                              name={userRating ? 'star' : 'star-outline'}
-                              size={15}
-                              color={userRating ? colors.accentInk : colors.accent}
-                            />
-                            <Text style={[styles.actionBtnText, userRating && styles.actionBtnTextActive]}>
-                              {userRating ? `${userRating.score}` : 'Rate'}
-                            </Text>
-                          </Pressable>
+                            <Ionicons name={userRating ? 'star' : 'star-outline'} size={15} color={userRating ? colors.accentInk : colors.accent} />
+                            <Text style={[styles.actionBtnText, userRating && styles.actionBtnTextActive]}>{userRating ? `${userRating.score}` : 'Rate'}</Text>
+                          </Pressable> : null}
                         </View>
                       </View>
                     </Pressable>
@@ -613,6 +609,10 @@ export default function HomePage({
           void saveRating(entry);
           persistRatingDraft(null, entry.targetKey);
           setRatingTarget(null);
+        }}
+        onDelete={(targetKey) => {
+          void deleteRating(targetKey);
+          persistRatingDraft(null, targetKey);
         }}
       />
     </View>

@@ -7,6 +7,7 @@ import {
   loadRecommendations,
   loadTrending,
   isEligibleProduction,
+  isEligibleWithDetails,
   type Details,
   type SearchItem,
 } from './search';
@@ -158,14 +159,18 @@ export async function buildHomeRecommendations(
   });
 
   const followingCandidates: Array<{ item: SearchItem; person: FollowEntry }> = [];
-  followedResults.forEach((result, index) => {
-    if (result.status !== 'fulfilled') return;
-    for (const { item } of getPersonAllCredits(result.value as Details)) {
+  for (let index = 0; index < followedResults.length; index += 1) {
+    const result = followedResults[index];
+    if (result.status !== 'fulfilled') continue;
+    const credits = getPersonAllCredits(result.value as Details);
+    const eligible = await Promise.all(credits.map(({ item }) => isEligibleWithDetails(item)));
+    for (const [creditIndex, { item }] of credits.entries()) {
+      if (!eligible[creditIndex]) continue;
       if ((item.media_type !== 'movie' && item.media_type !== 'tv') || !isEligibleProduction(item)) continue;
       const key = mediaKey(item.media_type, item.id);
       followingCandidates.push({ item: { ...item, popularity: (item.vote_average ?? 0) * 10 }, person: allFollowed[index] });
     }
-  });
+  }
   const stableFollowing = new Map<string, { item: SearchItem; person: FollowEntry }>();
   followingCandidates.forEach((candidate) => {
     const key = mediaKey(candidate.item.media_type as 'movie' | 'tv', candidate.item.id);

@@ -910,6 +910,7 @@ export default function ProfilePage() {
         existing={editingRating ?? undefined}
         onClose={() => setEditingRating(null)}
         onSave={(entry) => void saveRating(entry)}
+        onDelete={(targetKey) => void deleteRating(targetKey)}
       />
     </View>
   );

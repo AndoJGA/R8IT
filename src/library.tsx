@@ -243,6 +243,7 @@ export function LibraryProvider({
   const getRating = (targetKey: string) => ratings[targetKey];
 
   const saveRating = async (entry: RatingEntry) => {
+    if (entry.mediaType === 'tv' || entry.mediaType === 'season') return;
     const uid = requireSignedInUid();
     if (!uid) return;
 
@@ -274,7 +275,7 @@ export function LibraryProvider({
       await setDoc(ref, payload);
       // A rating clears the watchlist flag while preserving an independent favorite.
       if (
-        (entry.mediaType === 'movie' || entry.mediaType === 'tv' || entry.mediaType === 'episode') &&
+        (entry.mediaType === 'movie' || entry.mediaType === 'episode') &&
         typeof entry.tmdbId === 'number' &&
         entry.tmdbId > 0
       ) {

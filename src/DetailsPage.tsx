@@ -14,7 +14,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import PosterCard from './PosterCard';
 import RatingModal, { type RatingTarget } from './RatingModal';
 import { episodeLibraryKey, movieLibraryKey, seasonLibraryKey, showLibraryKey, useLibrary } from './library';
-import { episodeRatingKey, movieRatingKey, showRatingKey } from './rating';
+import { computeSeasonEpisodeRollup, computeShowRollup, episodeRatingKey, movieRatingKey, showRatingKey } from './rating';
 import {
   categoryFor,
   displayTitle,
@@ -394,7 +394,7 @@ function MovieOrShowDetail({
   onSelectGenre: (genre: GenreSelection) => void;
   onRate: (target: RatingTarget) => void;
 }) {
-  const { getRating, isInWatchlist, isFavorite, toggleWatchlist, toggleFavorite } = useLibrary();
+  const { ratings, getRating, isInWatchlist, isFavorite, toggleWatchlist, toggleFavorite } = useLibrary();
   const [logoFailed, setLogoFailed] = useState(false);
 
   useEffect(() => {
@@ -407,6 +407,7 @@ function MovieOrShowDetail({
   const titleLogo = getTitleLogo(details);
   const year = yearFor(details);
   const titleRating = getRating(isShow ? showRatingKey(details.id) : movieRatingKey(details.id));
+  const displayedRating = isShow ? computeShowRollup(ratings, details.id) : titleRating?.score;
   const libraryKey = isShow ? showLibraryKey(details.id) : movieLibraryKey(details.id);
   const inWatchlist = isInWatchlist(libraryKey);
   const favorite = isFavorite(libraryKey);
@@ -484,10 +485,10 @@ function MovieOrShowDetail({
               ) : null}
               <TogglePillButton
                 iconOnly
-                active={inWatchlist}
+                active={inWatchlist || Boolean(titleRating) || (isShow && displayedRating !== null)}
                 activeIcon="bookmark"
                 idleIcon="bookmark-outline"
-                activeLabel="Remove from watchlist"
+                activeLabel={inWatchlist ? 'Remove from watchlist' : 'Rated title'}
                 idleLabel="Add to watchlist"
                 onPress={() => void toggleWatchlist(libraryInput)}
               />
@@ -500,22 +501,24 @@ function MovieOrShowDetail({
                 idleLabel="Add to favorites"
                 onPress={() => void toggleFavorite(libraryInput)}
               />
-              <RateButton
-                iconOnly
-                score={titleRating?.score}
-                label={isShow ? 'Rate Show' : 'Rate Movie'}
-                onPress={() =>
-                  onRate({
-                    targetKey: isShow ? showRatingKey(details.id) : movieRatingKey(details.id),
+              {isShow ? (
+                displayedRating !== null ? <View style={styles.ratingPill}><Ionicons name="star" size={11} color={colors.accent} /><Text style={styles.ratingPillText}>YOUR RATING {displayedRating}/100</Text></View> : null
+              ) : (
+                <RateButton
+                  iconOnly
+                  score={displayedRating ?? undefined}
+                  label="Rate Movie"
+                  onPress={() => onRate({
+                    targetKey: movieRatingKey(details.id),
                     title: displayTitle(details),
                     subtitle: year || undefined,
-                    mediaType: isShow ? 'tv' : 'movie',
+                    mediaType: 'movie',
                     tmdbId: details.id,
                     posterPath: details.poster_path ?? null,
                     genres: details.genres,
-                  })
-                }
-              />
+                  })}
+                />
+              )}
             </View>
           </View>
         </View>
@@ -541,6 +544,7 @@ function MovieOrShowDetail({
             {seasons.map((season) => {
               const seasonPoster = imagePath(season.poster_path ?? details.poster_path, 'w185');
               const seasonYear = season.air_date?.slice(0, 4);
+              const seasonScore = computeSeasonEpisodeRollup(ratings, details.id, season.season_number);
               return (
                 <Pressable
                   key={season.id}
@@ -572,6 +576,7 @@ function MovieOrShowDetail({
                         .filter(Boolean)
                         .join(' · ')}
                     </Text>
+                    {seasonScore !== null ? <Text style={styles.rowMeta}>Your rating · {seasonScore}/100</Text> : null}
                   </View>
                   <FavoriteButton
                     active={isFavorite(seasonLibraryKey(details.id, season.season_number))}
@@ -725,10 +730,11 @@ function SeasonDetail({
   onNavigate: (route: DetailRoute) => void;
   onRate: (target: RatingTarget) => void;
 }) {
-  const { getRating, isFavorite, toggleFavorite } = useLibrary();
+  const { ratings, getRating, isFavorite, toggleFavorite } = useLibrary();
   const seasonKey = seasonLibraryKey(route.showId, season.season_number);
   const posterUri = imagePath(season.poster_path ?? route.season.poster_path, 'w342');
   const seasonYear = (season.air_date ?? route.season.air_date ?? '').slice(0, 4);
+  const seasonScore = computeSeasonEpisodeRollup(ratings, route.showId, season.season_number, season.episodes.map((episode) => episode.episode_number));
 
   return (
     <>
@@ -748,6 +754,7 @@ function SeasonDetail({
               .filter(Boolean)
               .join(' · ')}
           </Text>
+          {seasonScore !== null ? <Text style={styles.metaLine}>Your calculated rating · {seasonScore}/100</Text> : null}
           <FavoriteButton
             active={isFavorite(seasonKey)}
             onPress={() => void toggleFavorite({
@@ -996,7 +1003,7 @@ export default function DetailsPage({
   onNavigate,
   onSelectGenre,
 }: DetailsPageProps) {
-  const { ensureSignedIn, getRating, saveRating, syncError, clearSyncError } = useLibrary();
+  const { ensureSignedIn, getRating, saveRating, deleteRating, syncError, clearSyncError } = useLibrary();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retryCount, setRetryCount] = useState(0);
@@ -1119,6 +1126,7 @@ export default function DetailsPage({
         existing={ratingTarget ? getRating(ratingTarget.targetKey) : undefined}
         onClose={() => setRatingTarget(null)}
         onSave={(entry) => void saveRating(entry)}
+        onDelete={(targetKey) => void deleteRating(targetKey)}
       />
     </View>
   );
