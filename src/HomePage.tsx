@@ -1,10 +1,10 @@
+import Image from './CachedImage';
 import { useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   BackHandler,
   FlatList,
-  Image,
   Pressable,
   RefreshControl,
   ScrollView,

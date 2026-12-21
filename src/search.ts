@@ -129,10 +129,35 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 const responseCache = new Map<string, { data: unknown; expiresAt: number }>();
 const inflightRequests = new Map<string, Promise<unknown>>();
 
+function rememberResponse(cacheKey: string, data: unknown) {
+  if (!responseCache.has(cacheKey) && responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey !== undefined) responseCache.delete(oldestKey);
+  }
+  responseCache.set(cacheKey, { data, expiresAt: Date.now() + CACHE_TTL_MS });
+}
+
+function hashCacheKey(value: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function persistentTtl(url: string): number {
+  if (url.includes('/trending/')) return 30 * 60 * 1000;
+  if (url.includes('/search/')) return 30 * 60 * 1000;
+  if (url.includes('/discover/') || url.includes('/recommendations')) return 6 * 60 * 60 * 1000;
+  return 24 * 60 * 60 * 1000;
+}
+
 async function get<T>(path: string, params: Record<string, string> = {}): Promise<T> {
   const url = new URL(`${API_ROOT}${path}`);
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
   const cacheKey = url.toString();
+  const persistentKey = `tmdb_api_${hashCacheKey(cacheKey)}`;
 
   const cached = responseCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
@@ -146,9 +171,14 @@ async function get<T>(path: string, params: Record<string, string> = {}): Promis
   }
 
   const inflight = inflightRequests.get(cacheKey);
-  if (inflight) {
-    return inflight as Promise<T>;
+  if (inflight) return inflight as Promise<T>;
+
+  const diskCached = await loadCachedJson<{ url: string; data: T }>(persistentKey, persistentTtl(cacheKey));
+  if (diskCached?.url === cacheKey) {
+    rememberResponse(cacheKey, diskCached.data);
+    return diskCached.data;
   }
+  const staleDiskCache = await loadCachedJson<{ url: string; data: T }>(persistentKey);
 
   const requestPromise = (async () => {
     const response = await fetch(cacheKey, {
@@ -160,42 +190,49 @@ async function get<T>(path: string, params: Record<string, string> = {}): Promis
       throw new Error(`Could not reach TMDB (${response.status}). Please try again.`);
     }
     const data = (await response.json()) as T;
-    if (responseCache.size >= MAX_CACHE_ENTRIES) {
-      const oldestKey = responseCache.keys().next().value;
-      if (oldestKey !== undefined) responseCache.delete(oldestKey);
-    }
-    responseCache.set(cacheKey, { data, expiresAt: Date.now() + CACHE_TTL_MS });
+    rememberResponse(cacheKey, data);
+    await saveCachedJson(persistentKey, { url: cacheKey, data });
     return data;
   })();
 
-  inflightRequests.set(cacheKey, requestPromise);
+  const requestWithOfflineFallback = requestPromise.catch((error: unknown) => {
+    if (staleDiskCache?.url === cacheKey) {
+      rememberResponse(cacheKey, staleDiskCache.data);
+      return staleDiskCache.data;
+    }
+    throw error;
+  });
+  inflightRequests.set(cacheKey, requestWithOfflineFallback);
   try {
-    return await requestPromise;
+    return await requestWithOfflineFallback as T;
   } finally {
     inflightRequests.delete(cacheKey);
   }
+}
+
+async function checkEligibility(items: SearchItem[], concurrency = 4): Promise<boolean[]> {
+  const results: boolean[] = [];
+  for (let index = 0; index < items.length; index += concurrency) {
+    results.push(...await Promise.all(items.slice(index, index + concurrency).map(isEligibleWithDetails)));
+  }
+  return results;
 }
 
 export async function searchTitles(query: string) {
   const params = { query, include_adult: 'false', language: 'en-US', page: '1' };
   const response = await get<ResultPage>('/search/multi', params);
   const candidates = response.results.filter((item) => item.media_type === 'person' ? Boolean(item.profile_path) : Boolean(item.poster_path));
-  const eligible = await Promise.all(candidates.map(isEligibleWithDetails));
+  const eligible = await checkEligibility(candidates);
   return candidates.filter((item, index) => eligible[index]);
 }
 
 export async function loadDetails(item: SearchItem) {
-  const cacheKey = `tmdb_${item.media_type}_${item.id}_details`;
-  const cached = await loadCachedJson<Details>(cacheKey);
-  if (cached) return cached;
   const append = item.media_type === 'person' ? 'combined_credits,images' : 'credits,images';
   const details = await get<Details>(`/${item.media_type}/${item.id}`, {
     append_to_response: append,
     include_image_language: 'en,null',
   });
-  const result = { ...details, media_type: item.media_type };
-  await saveCachedJson(cacheKey, result);
-  return result;
+  return { ...details, media_type: item.media_type };
 }
 
 export function getTextlessPoster(details: Details): string | null {
@@ -206,12 +243,7 @@ export function getTextlessPoster(details: Details): string | null {
 }
 
 export async function loadSeason(showId: number, seasonNumber: number) {
-  const cacheKey = `tmdb_tv_${showId}_season_${seasonNumber}`;
-  const cached = await loadCachedJson<SeasonDetails>(cacheKey);
-  if (cached) return cached;
-  const season = await get<SeasonDetails>(`/tv/${showId}/season/${seasonNumber}`, { language: 'en-US' });
-  await saveCachedJson(cacheKey, season);
-  return season;
+  return get<SeasonDetails>(`/tv/${showId}/season/${seasonNumber}`, { language: 'en-US' });
 }
 
 export type EpisodeGroupSummary = {
@@ -266,7 +298,7 @@ export async function loadRecommendations(item: SearchItem) {
   if (item.media_type === 'person') return [];
   const response = await get<ResultPage>(`/${item.media_type}/${item.id}/recommendations`, { language: 'en-US', page: '1' });
   const candidates = response.results.filter((entry) => Boolean(entry.poster_path)).map((entry) => ({ ...entry, media_type: item.media_type }));
-  const eligible = await Promise.all(candidates.map(isEligibleWithDetails));
+  const eligible = await checkEligibility(candidates);
   return candidates.filter((entry, index) => eligible[index]);
 }
 
@@ -275,7 +307,7 @@ export async function loadTrending() {
   const candidates = response.results.filter(
     (entry) => (entry.media_type === 'movie' || entry.media_type === 'tv') && Boolean(entry.poster_path) && isEligibleProduction(entry),
   );
-  const eligible = await Promise.all(candidates.map(isEligibleWithDetails));
+  const eligible = await checkEligibility(candidates);
   return candidates.filter((entry, index) => eligible[index]);
 }
 
@@ -288,7 +320,7 @@ async function discoverGenreByMedia(mediaType: 'movie' | 'tv', genreId: number) 
     page: '1',
   });
   const candidates = response.results.filter((entry) => Boolean(entry.poster_path)).map((entry) => ({ ...entry, media_type: mediaType }));
-  const eligible = await Promise.all(candidates.map(isEligibleWithDetails));
+  const eligible = await checkEligibility(candidates);
   return candidates.filter((entry, index) => eligible[index]);
 }
 

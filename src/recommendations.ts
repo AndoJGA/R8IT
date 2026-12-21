@@ -163,7 +163,10 @@ export async function buildHomeRecommendations(
     const result = followedResults[index];
     if (result.status !== 'fulfilled') continue;
     const credits = getPersonAllCredits(result.value as Details);
-    const eligible = await Promise.all(credits.map(({ item }) => isEligibleWithDetails(item)));
+    const eligible: boolean[] = [];
+    for (let creditIndex = 0; creditIndex < credits.length; creditIndex += 4) {
+      eligible.push(...await Promise.all(credits.slice(creditIndex, creditIndex + 4).map(({ item }) => isEligibleWithDetails(item))));
+    }
     for (const [creditIndex, { item }] of credits.entries()) {
       if (!eligible[creditIndex]) continue;
       if ((item.media_type !== 'movie' && item.media_type !== 'tv') || !isEligibleProduction(item)) continue;

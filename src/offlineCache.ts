@@ -4,6 +4,21 @@ import type { RatingEntry } from './rating';
 
 const CACHE_PREFIX = 'r8it_cache_v1_';
 const PENDING_QUEUE_KEY = 'r8it_pending_mutations_v1';
+const API_CACHE_PREFIX = `${CACHE_PREFIX}tmdb_api_`;
+let apiCacheWrites = 0;
+let pendingQueueTail: Promise<void> = Promise.resolve();
+
+async function withPendingQueueLock<T>(operation: () => Promise<T>): Promise<T> {
+  const previous = pendingQueueTail;
+  let release: () => void = () => {};
+  pendingQueueTail = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+  }
+}
 
 export type PendingMutation =
   | { id: string; kind: 'saveRating'; uid: string; updatedAt: number; payload: RatingEntry }
@@ -40,6 +55,25 @@ export async function saveCachedJson<T>(key: string, value: T): Promise<void> {
       `${CACHE_PREFIX}${key}`,
       JSON.stringify({ value, savedAt: Date.now() }),
     );
+    if (key.startsWith('tmdb_api_') && apiCacheWrites++ % 30 === 0) {
+      const keys = (await AsyncStorage.getAllKeys()).filter((storedKey) => storedKey.startsWith(API_CACHE_PREFIX));
+      if (keys.length > 180) {
+        const records = await AsyncStorage.multiGet(keys);
+        const oldest = records
+          .map(([storedKey, raw]) => {
+            try {
+              const savedAt = (JSON.parse(raw ?? 'null') as { savedAt?: number } | null)?.savedAt ?? 0;
+              return { storedKey, savedAt };
+            } catch {
+              return { storedKey, savedAt: 0 };
+            }
+          })
+          .sort((a, b) => a.savedAt - b.savedAt)
+          .slice(0, keys.length - 150)
+          .map(({ storedKey }) => storedKey);
+        if (oldest.length) await AsyncStorage.multiRemove(oldest);
+      }
+    }
   } catch {
     // Non-fatal: app continues with in-memory state.
   }
@@ -68,6 +102,7 @@ export async function loadPendingMutations(): Promise<PendingMutation[]> {
 }
 
 export async function enqueuePendingMutation(mutation: PendingMutation): Promise<void> {
+  await withPendingQueueLock(async () => {
   const existing = await loadPendingMutations();
   // Deduplicate mutations targeting the same logical entity, keeping the newest timestamp.
   const entityKey = (m: PendingMutation): string => {
@@ -98,6 +133,7 @@ export async function enqueuePendingMutation(mutation: PendingMutation): Promise
   } catch {
     // Non-fatal.
   }
+  });
 }
 
 export async function savePendingMutations(mutations: PendingMutation[]): Promise<void> {
@@ -106,4 +142,11 @@ export async function savePendingMutations(mutations: PendingMutation[]): Promis
   } catch {
     // Non-fatal.
   }
+}
+
+export async function removePendingMutation(id: string): Promise<void> {
+  await withPendingQueueLock(async () => {
+    const existing = await loadPendingMutations();
+    await savePendingMutations(existing.filter((mutation) => mutation.id !== id));
+  });
 }

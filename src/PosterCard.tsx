@@ -1,5 +1,6 @@
 import { memo, useRef, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import Image from './CachedImage';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, typography } from './theme';
 import { displayTitle, imageFor, yearFor, type SearchItem } from './search';

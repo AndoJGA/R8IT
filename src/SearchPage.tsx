@@ -225,6 +225,7 @@ export default function SearchPage({
       setError('');
       return;
     }
+    setItems([]);
     setLoading(true);
     setError('');
     const timer = setTimeout(() => {

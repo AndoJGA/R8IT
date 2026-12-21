@@ -1,7 +1,7 @@
+import Image from './CachedImage';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,

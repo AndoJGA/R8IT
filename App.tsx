@@ -3,14 +3,6 @@ import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View, type ScrollVi
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
-import { BebasNeue_400Regular } from '@expo-google-fonts/bebas-neue';
-import { DMSans_400Regular, DMSans_700Bold } from '@expo-google-fonts/dm-sans';
-import { PlayfairDisplay_400Regular } from '@expo-google-fonts/playfair-display';
-import { Sora_400Regular } from '@expo-google-fonts/sora';
-import { Manrope_400Regular, Manrope_700Bold } from '@expo-google-fonts/manrope';
-import { IBMPlexMono_400Regular } from '@expo-google-fonts/ibm-plex-mono';
-import { SourceSerif4_400Regular } from '@expo-google-fonts/source-serif-4';
-import { SpaceMono_400Regular } from '@expo-google-fonts/space-mono';
 import { LibraryProvider } from './src/library';
 import { colors, radius, typography } from './src/theme';
 import CalendarPage from './src/CalendarPage';
@@ -74,16 +66,18 @@ export default function App() {
   const [searchResetNonce, setSearchResetNonce] = useState(0);
   const pagerRef = useRef<ScrollViewInstance | null>(null);
   const [fontsLoaded] = useFonts({
-    R8ITBebas: BebasNeue_400Regular,
-    R8ITDM: DMSans_400Regular,
-    R8ITDMBold: DMSans_700Bold,
-    R8ITPlayfair: PlayfairDisplay_400Regular,
-    R8ITSpaceMono: SpaceMono_400Regular,
-    R8ITSora: Sora_400Regular,
-    R8ITManrope: Manrope_400Regular,
-    R8ITManropeBold: Manrope_700Bold,
-    R8ITIBMPlexMono: IBMPlexMono_400Regular,
-    R8ITSerif: SourceSerif4_400Regular,
+    R8ITBebas: require('./assets/fonts/BebasNeue_400Regular.ttf'),
+    R8ITDM: require('./assets/fonts/DMSans_400Regular.ttf'),
+    R8ITDMBold: require('./assets/fonts/DMSans_700Bold.ttf'),
+    R8ITPlayfair: require('./assets/fonts/PlayfairDisplay_400Regular.ttf'),
+    R8ITSpaceMono: require('./assets/fonts/SpaceMono_400Regular.ttf'),
+    R8ITSora: require('./assets/fonts/Sora_400Regular.ttf'),
+    R8ITManrope: require('./assets/fonts/Manrope_400Regular.ttf'),
+    R8ITManropeBold: require('./assets/fonts/Manrope_700Bold.ttf'),
+    R8ITIBMPlexMono: require('./assets/fonts/IBMPlexMono_400Regular.ttf'),
+    R8ITSerif: require('./assets/fonts/SourceSerif4_400Regular.ttf'),
+    R8ITRobotoCondensed: require('./assets/fonts/RobotoCondensed_400Regular.ttf'),
+    R8ITLora: require('./assets/fonts/Lora_400Regular.ttf'),
   });
 
   useEffect(() => {

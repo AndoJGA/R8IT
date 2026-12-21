@@ -1,8 +1,8 @@
+import Image from './CachedImage';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,

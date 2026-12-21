@@ -1,8 +1,8 @@
+import Image from './CachedImage';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -1185,7 +1185,7 @@ const styles = StyleSheet.create({
   heroInfo: { flex: 1, minWidth: 0, gap: 6 },
   heroTitle: { color: colors.text, fontFamily: typography.displayFamily, fontSize: 32, lineHeight: 34, letterSpacing: 0.5 },
   titleLogo: { height: 56, maxWidth: '100%', alignSelf: 'flex-start' },
-  tagline: { color: colors.highlight, fontFamily: typography.editorialFamily, fontSize: 13 },
+  tagline: { color: colors.highlight, fontFamily: typography.serifFamily, fontSize: 13 },
   metaLine: { color: colors.secondaryText, fontFamily: typography.bodyFamily, fontSize: 12, lineHeight: 17 },
   heroActionRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 2 },
   heroSingleActionRow: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', gap: 8, marginTop: 2 },
@@ -1339,7 +1339,7 @@ const styles = StyleSheet.create({
   roleTagText: { color: colors.accent, fontFamily: typography.labelFamily, fontSize: 9, letterSpacing: 1 },
   readMoreBtn: { alignSelf: 'flex-start', marginTop: 8 },
   readMoreText: { color: colors.accent, fontFamily: typography.boldFamily, fontSize: 12 },
-  showKicker: { color: colors.warmText, fontFamily: typography.labelFamily, fontSize: 10, letterSpacing: 1 },
+  showKicker: { color: colors.warmText, fontFamily: typography.compactFamily, fontSize: 10, letterSpacing: 1 },
   episodeRow: {
     flexDirection: 'row',
     alignItems: 'center',

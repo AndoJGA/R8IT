@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import NetInfo from '@react-native-community/netinfo';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -10,9 +11,10 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { collection, deleteDoc, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
 import { formatFirebaseAuthError, getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from './firebase';
 import type { RatingEntry } from './rating';
+import { enqueuePendingMutation, loadPendingMutations, loadUserSnapshot, removePendingMutation, saveUserSnapshot, type PendingMutation } from './offlineCache';
 import { colors, radius, spacing, typography } from './theme';
 
 export type FollowPersonInput = {
@@ -116,6 +118,100 @@ export function LibraryProvider({
   const [followedPeople, setFollowedPeople] = useState<Record<number, FollowEntry>>({});
   const [ratings, setRatings] = useState<Record<string, RatingEntry>>({});
   const [libraryItems, setLibraryItems] = useState<Record<string, LibraryEntry>>({});
+  const flushingRef = useRef(false);
+  const hydratedUidRef = useRef<string | null>(null);
+  const serverSnapshotCollectionsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (!user || hydratedUidRef.current !== user.uid) return;
+    void saveUserSnapshot(user.uid, { ratings, libraryItems, followedPeople });
+  }, [user?.uid, ratings, libraryItems, followedPeople]);
+
+  useEffect(() => {
+    if (!firebaseReady || !user) return;
+    let active = true;
+    hydratedUidRef.current = null;
+    void loadUserSnapshot(user.uid).then((snapshot) => {
+      if (!active) return;
+      hydratedUidRef.current = user.uid;
+      if (!serverSnapshotCollectionsRef.current.has(`${user.uid}:ratings`)) setRatings(snapshot?.ratings ?? {});
+      if (!serverSnapshotCollectionsRef.current.has(`${user.uid}:library`)) setLibraryItems(snapshot?.libraryItems ?? {});
+      if (!serverSnapshotCollectionsRef.current.has(`${user.uid}:follows`)) setFollowedPeople(snapshot?.followedPeople ?? {});
+    });
+
+    const flushQueuedWrites = async (connected: boolean) => {
+      if (!active || !connected || flushingRef.current) return;
+      flushingRef.current = true;
+      try {
+        const queued = await loadPendingMutations();
+        for (const mutation of queued) {
+          if (!active || mutation.uid !== user.uid) continue;
+          try {
+            const db = getFirebaseDb();
+            const versionRef = mutation.kind === 'saveRating'
+              ? doc(db, 'users', user.uid, 'ratings', mutation.payload.targetKey)
+              : mutation.kind === 'deleteRating'
+                ? doc(db, 'users', user.uid, 'ratings', mutation.targetKey)
+                : mutation.kind === 'setLibrary'
+                  ? doc(db, 'users', user.uid, 'library', mutation.payload.itemKey)
+                  : mutation.kind === 'deleteLibrary'
+                    ? doc(db, 'users', user.uid, 'library', mutation.itemKey)
+                    : mutation.kind === 'setFollow'
+                      ? doc(db, 'users', user.uid, 'follows', String(mutation.payload.personId))
+                      : doc(db, 'users', user.uid, 'follows', String(mutation.personId));
+            const serverSnapshot = await getDoc(versionRef);
+            const serverData = serverSnapshot.data() as { updatedAt?: number; followedAt?: number } | undefined;
+            const serverVersion = serverData?.updatedAt ?? serverData?.followedAt ?? 0;
+            if (serverSnapshot.exists() && serverVersion > mutation.updatedAt) {
+              await removePendingMutation(mutation.id);
+              continue;
+            }
+            switch (mutation.kind) {
+              case 'saveRating':
+                await setDoc(doc(db, 'users', user.uid, 'ratings', mutation.payload.targetKey), mutation.payload);
+                break;
+              case 'deleteRating':
+                await deleteDoc(doc(db, 'users', user.uid, 'ratings', mutation.targetKey));
+                break;
+              case 'setLibrary':
+                await setDoc(doc(db, 'users', user.uid, 'library', mutation.payload.itemKey), mutation.payload);
+                break;
+              case 'deleteLibrary':
+                await deleteDoc(doc(db, 'users', user.uid, 'library', mutation.itemKey));
+                break;
+              case 'setFollow':
+                await setDoc(doc(db, 'users', user.uid, 'follows', String(mutation.payload.personId)), mutation.payload);
+                break;
+              case 'deleteFollow':
+                await deleteDoc(doc(db, 'users', user.uid, 'follows', String(mutation.personId)));
+                break;
+            }
+            await removePendingMutation(mutation.id);
+          } catch {
+            // Keep the failed mutation queued for the next connectivity event.
+            break;
+          }
+        }
+        const remaining = await loadPendingMutations();
+        if (!remaining.some((mutation) => mutation.uid === user.uid)) setSyncError('');
+      } finally {
+        flushingRef.current = false;
+      }
+    };
+
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      void flushQueuedWrites(state.isConnected === true && state.isInternetReachable !== false);
+    });
+    const retryTimer = setInterval(() => {
+      void NetInfo.fetch().then((state) => flushQueuedWrites(state.isConnected === true && state.isInternetReachable !== false));
+    }, 30_000);
+    void NetInfo.fetch().then((state) => flushQueuedWrites(state.isConnected === true && state.isInternetReachable !== false));
+    return () => {
+      active = false;
+      unsubscribe();
+      clearInterval(retryTimer);
+    };
+  }, [firebaseReady, user?.uid]);
 
   useEffect(() => {
     if (!firebaseReady) {
@@ -153,20 +249,24 @@ export function LibraryProvider({
 
     const unsubRatings = onSnapshot(
       collection(db, 'users', uid, 'ratings'),
+      { includeMetadataChanges: true },
       (snapshot) => {
+        if (!snapshot.metadata.fromCache) serverSnapshotCollectionsRef.current.add(`${uid}:ratings`);
         const next: Record<string, RatingEntry> = {};
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as RatingEntry;
           next[docSnap.id] = { ...data, targetKey: docSnap.id };
         });
-        setRatings(next);
+        setRatings(snapshot.metadata.fromCache ? (previous) => ({ ...previous, ...next }) : next);
       },
       (error) => setSyncError(error.message || 'Could not sync ratings.'),
     );
 
     const unsubFollows = onSnapshot(
       collection(db, 'users', uid, 'follows'),
+      { includeMetadataChanges: true },
       (snapshot) => {
+        if (!snapshot.metadata.fromCache) serverSnapshotCollectionsRef.current.add(`${uid}:follows`);
         const next: Record<number, FollowEntry> = {};
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as FollowEntry;
@@ -174,20 +274,22 @@ export function LibraryProvider({
             next[data.personId] = data;
           }
         });
-        setFollowedPeople(next);
+        setFollowedPeople(snapshot.metadata.fromCache ? (previous) => ({ ...previous, ...next }) : next);
       },
       (error) => setSyncError(error.message || 'Could not sync followed people.'),
     );
 
     const unsubLibrary = onSnapshot(
       collection(db, 'users', uid, 'library'),
+      { includeMetadataChanges: true },
       (snapshot) => {
+        if (!snapshot.metadata.fromCache) serverSnapshotCollectionsRef.current.add(`${uid}:library`);
         const next: Record<string, LibraryEntry> = {};
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as LibraryEntry;
           next[docSnap.id] = { ...data, itemKey: docSnap.id };
         });
-        setLibraryItems(next);
+        setLibraryItems(snapshot.metadata.fromCache ? (previous) => ({ ...previous, ...next }) : next);
       },
       (error) => setSyncError(error.message || 'Could not sync library.'),
     );
@@ -213,6 +315,26 @@ export function LibraryProvider({
 
   const ensureSignedIn = () => requireSignedInUid() !== null;
 
+  const performQueuedMutation = async (mutation: PendingMutation, remoteWrite: () => Promise<void>, errorMessage: string, onRejected?: () => void) => {
+    await enqueuePendingMutation(mutation);
+    try {
+      await remoteWrite();
+      await removePendingMutation(mutation.id);
+      setSyncError('');
+    } catch (error) {
+      const network = await NetInfo.fetch();
+      const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
+      const retryableCodes = new Set(['unavailable', 'deadline-exceeded', 'cancelled', 'unknown', 'internal', 'resource-exhausted']);
+      if (network.isConnected === true && network.isInternetReachable !== false && code && !retryableCodes.has(code)) {
+        await removePendingMutation(mutation.id);
+        onRejected?.();
+        setSyncError(error instanceof Error ? error.message : errorMessage);
+      } else {
+        setSyncError(`${error instanceof Error ? error.message : errorMessage} Saved on this device and will sync when online.`);
+      }
+    }
+  };
+
   const isFollowingPerson = (personId: number) => Boolean(followedPeople[personId]);
 
   const toggleFollowPerson = async (person: FollowPersonInput) => {
@@ -221,22 +343,29 @@ export function LibraryProvider({
 
     const db = getFirebaseDb();
     const ref = doc(db, 'users', uid, 'follows', String(person.personId));
-    try {
-      if (followedPeople[person.personId]) {
-        await deleteDoc(ref);
-      } else {
-        const payload: FollowEntry = {
+    const updatedAt = Date.now();
+    if (followedPeople[person.personId]) {
+      setFollowedPeople((previous) => {
+        const next = { ...previous };
+        delete next[person.personId];
+        return next;
+      });
+      const previous = followedPeople[person.personId];
+      await performQueuedMutation({ id: `follow:${person.personId}:${updatedAt}`, kind: 'deleteFollow', uid, personId: Math.trunc(person.personId), updatedAt }, () => deleteDoc(ref), 'Could not update follow status.', () => setFollowedPeople((current) => ({ ...current, [person.personId]: previous })));
+    } else {
+      const payload: FollowEntry = {
           personId: Math.trunc(person.personId),
           name: clampText(person.name || 'Person', 120),
-          followedAt: Date.now(),
+          followedAt: updatedAt,
           ...(person.profilePath !== undefined ? { profilePath: person.profilePath ? clampText(person.profilePath, 200) : null } : {}),
           ...(person.department ? { department: clampText(person.department, 80) } : {}),
         };
-        await setDoc(ref, payload);
-      }
-      setSyncError('');
-    } catch (error) {
-      setSyncError(error instanceof Error ? error.message : 'Could not update follow status.');
+      setFollowedPeople((previous) => ({ ...previous, [payload.personId]: payload }));
+      await performQueuedMutation({ id: `follow:${person.personId}:${updatedAt}`, kind: 'setFollow', uid, payload, updatedAt }, () => setDoc(ref, payload), 'Could not update follow status.', () => setFollowedPeople((current) => {
+        const next = { ...current };
+        delete next[person.personId];
+        return next;
+      }));
     }
   };
 
@@ -271,8 +400,14 @@ export function LibraryProvider({
         : {}),
     };
 
-    try {
-      await setDoc(ref, payload);
+    const previousRating = ratings[payload.targetKey];
+    setRatings((previous) => ({ ...previous, [payload.targetKey]: payload }));
+    await performQueuedMutation({ id: `rating:${payload.targetKey}:${payload.updatedAt}`, kind: 'saveRating', uid, payload, updatedAt: payload.updatedAt }, () => setDoc(ref, payload), 'Could not save rating.', () => setRatings((current) => {
+      const next = { ...current };
+      if (previousRating) next[payload.targetKey] = previousRating;
+      else delete next[payload.targetKey];
+      return next;
+    }));
       // A rating clears the watchlist flag while preserving an independent favorite.
       if (
         (entry.mediaType === 'movie' || entry.mediaType === 'episode') &&
@@ -281,7 +416,7 @@ export function LibraryProvider({
       ) {
         const existingLibrary = libraryItems[entry.targetKey];
         if (existingLibrary?.favorite) {
-          await setDoc(doc(db, 'users', uid, 'library', entry.targetKey), {
+          const nextLibrary: LibraryEntry = {
             itemKey: existingLibrary.itemKey,
             mediaType: existingLibrary.mediaType,
             tmdbId: existingLibrary.tmdbId,
@@ -295,27 +430,35 @@ export function LibraryProvider({
             ...(existingLibrary.subtitle ? { subtitle: existingLibrary.subtitle } : {}),
             ...(existingLibrary.posterPath !== undefined ? { posterPath: existingLibrary.posterPath } : {}),
             ...(existingLibrary.year ? { year: existingLibrary.year } : {}),
-          });
+          };
+          setLibraryItems((previous) => ({ ...previous, [entry.targetKey]: nextLibrary }));
+          await performQueuedMutation({ id: `library:${entry.targetKey}:${nextLibrary.updatedAt}`, kind: 'setLibrary', uid, payload: nextLibrary, updatedAt: nextLibrary.updatedAt }, () => setDoc(doc(db, 'users', uid, 'library', entry.targetKey), nextLibrary), 'Could not update your library.', () => setLibraryItems((previous) => ({ ...previous, [entry.targetKey]: existingLibrary })));
         } else if (existingLibrary?.inWatchlist) {
-          await deleteDoc(doc(db, 'users', uid, 'library', entry.targetKey));
+          setLibraryItems((previous) => {
+            const next = { ...previous };
+            delete next[entry.targetKey];
+            return next;
+          });
+          const updatedAt = Date.now();
+          await performQueuedMutation({ id: `library:${entry.targetKey}:${updatedAt}`, kind: 'deleteLibrary', uid, itemKey: entry.targetKey, updatedAt }, () => deleteDoc(doc(db, 'users', uid, 'library', entry.targetKey)), 'Could not update your library.', () => setLibraryItems((previous) => ({ ...previous, [entry.targetKey]: existingLibrary })));
         }
       }
-      setSyncError('');
-    } catch (error) {
-      setSyncError(error instanceof Error ? error.message : 'Could not save rating.');
-    }
   };
 
   const deleteRating = async (targetKey: string) => {
     const uid = requireSignedInUid();
     if (!uid) return;
 
-    try {
-      await deleteDoc(doc(getFirebaseDb(), 'users', uid, 'ratings', targetKey));
-      setSyncError('');
-    } catch (error) {
-      setSyncError(error instanceof Error ? error.message : 'Could not remove rating.');
-    }
+    const previousRating = ratings[targetKey];
+    setRatings((previous) => {
+      const next = { ...previous };
+      delete next[targetKey];
+      return next;
+    });
+    const updatedAt = Date.now();
+    await performQueuedMutation({ id: `rating:${targetKey}:${updatedAt}`, kind: 'deleteRating', uid, targetKey, updatedAt }, () => deleteDoc(doc(getFirebaseDb(), 'users', uid, 'ratings', targetKey)), 'Could not remove rating.', () => {
+      if (previousRating) setRatings((current) => ({ ...current, [targetKey]: previousRating }));
+    });
   };
 
   const getLibraryItem = (itemKey: string) => libraryItems[itemKey];
@@ -328,18 +471,26 @@ export function LibraryProvider({
 
     const db = getFirebaseDb();
     const ref = doc(db, 'users', uid, 'library', item.itemKey);
-    try {
-      if (!nextFlags.inWatchlist && !nextFlags.favorite) {
-        await deleteDoc(ref);
-      } else {
-        const payload: LibraryEntry = {
+    const previousItem = libraryItems[item.itemKey];
+    const updatedAt = Date.now();
+    if (!nextFlags.inWatchlist && !nextFlags.favorite) {
+      setLibraryItems((previous) => {
+        const next = { ...previous };
+        delete next[item.itemKey];
+        return next;
+      });
+      await performQueuedMutation({ id: `library:${item.itemKey}:${updatedAt}`, kind: 'deleteLibrary', uid, itemKey: item.itemKey, updatedAt }, () => deleteDoc(ref), 'Could not update your library.', () => {
+        if (previousItem) setLibraryItems((previous) => ({ ...previous, [item.itemKey]: previousItem }));
+      });
+    } else {
+      const payload: LibraryEntry = {
           itemKey: clampText(item.itemKey, 64),
           mediaType: item.mediaType,
           tmdbId: Math.trunc(item.tmdbId),
           title: clampText(item.title || 'Untitled', 200),
           inWatchlist: nextFlags.inWatchlist,
           favorite: nextFlags.favorite,
-          updatedAt: Date.now(),
+          updatedAt,
           ...(typeof item.showId === 'number' && item.showId > 0 ? { showId: Math.trunc(item.showId) } : {}),
           ...(typeof item.seasonNumber === 'number' && item.seasonNumber >= 0
             ? { seasonNumber: Math.trunc(item.seasonNumber) }
@@ -352,12 +503,14 @@ export function LibraryProvider({
             ? { posterPath: item.posterPath ? clampText(item.posterPath, 200) : null }
             : {}),
           ...(item.year ? { year: clampText(item.year, 16) } : {}),
-        };
-        await setDoc(ref, payload);
-      }
-      setSyncError('');
-    } catch (error) {
-      setSyncError(error instanceof Error ? error.message : 'Could not update your library.');
+      };
+      setLibraryItems((previous) => ({ ...previous, [payload.itemKey]: payload }));
+      await performQueuedMutation({ id: `library:${payload.itemKey}:${updatedAt}`, kind: 'setLibrary', uid, payload, updatedAt }, () => setDoc(ref, payload), 'Could not update your library.', () => setLibraryItems((previous) => {
+        const next = { ...previous };
+        if (previousItem) next[item.itemKey] = previousItem;
+        else delete next[item.itemKey];
+        return next;
+      }));
     }
   };
 
