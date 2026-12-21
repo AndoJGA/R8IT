@@ -12,7 +12,7 @@ export type RatingEntry = {
   targetKey: string;
   title: string;
   subtitle?: string;
-  mediaType?: 'movie' | 'tv' | 'episode';
+  mediaType?: 'movie' | 'tv' | 'season' | 'episode';
   tmdbId?: number;
   showId?: number;
   seasonNumber?: number;
@@ -84,4 +84,44 @@ export function showRatingKey(showId: number) {
 
 export function episodeRatingKey(showId: number, seasonNumber: number, episodeNumber: number) {
   return `episode-${showId}-s${seasonNumber}-e${episodeNumber}`;
+}
+
+export function seasonRatingKey(showId: number, seasonNumber: number) {
+  return `season-${showId}-s${seasonNumber}`;
+}
+
+/**
+ * Computes the average score (0-100) for a season from its rated episodes.
+ * Returns null if no episodes in that season are rated.
+ */
+export function computeSeasonRollup(
+  ratings: Record<string, RatingEntry>,
+  showId: number,
+  seasonNumber: number,
+): number | null {
+  const episodes = Object.values(ratings).filter(
+    (entry) =>
+      entry.mediaType === 'episode' &&
+      entry.showId === showId &&
+      entry.seasonNumber === seasonNumber,
+  );
+  if (episodes.length === 0) return null;
+  const sum = episodes.reduce((acc, ep) => acc + ep.score, 0);
+  return Math.round((sum / episodes.length) * 10) / 10;
+}
+
+/**
+ * Computes the average score (0-100) for a TV show from its rated episodes
+ * (falling back to season entries if no individual episodes exist) without double-counting.
+ */
+export function computeShowRollup(
+  ratings: Record<string, RatingEntry>,
+  showId: number,
+): number | null {
+  const all = Object.values(ratings).filter((entry) => entry.showId === showId);
+  const episodes = all.filter((entry) => entry.mediaType === 'episode');
+  const source = episodes.length > 0 ? episodes : all.filter((entry) => entry.mediaType === 'season');
+  if (source.length === 0) return null;
+  const sum = source.reduce((acc, item) => acc + item.score, 0);
+  return Math.round((sum / source.length) * 10) / 10;
 }

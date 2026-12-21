@@ -346,7 +346,7 @@ export default function HomePage({
                         {item.vote_average ? (
                           <View style={styles.heroScore}>
                             <Ionicons name="star" size={11} color={colors.accent} />
-                            <Text style={styles.heroScoreText}>{item.vote_average.toFixed(1)}</Text>
+                            <Text style={styles.heroScoreText}>{(item.vote_average * 10).toFixed(1).replace(/\.0$/, '')}</Text>
                           </View>
                         ) : null}
                       </View>

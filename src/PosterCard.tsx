@@ -57,7 +57,7 @@ function PosterCard({
         {item.media_type !== 'person' && item.vote_average ? (
           <View style={styles.score}>
             <Ionicons name="star" size={8} color={colors.accent} />
-            <Text style={styles.scoreText}>{item.vote_average.toFixed(1)}</Text>
+            <Text style={styles.scoreText}>{(item.vote_average * 10).toFixed(1).replace(/\.0$/, '')}</Text>
           </View>
         ) : null}
         {showBadge && item.media_type !== 'person' ? (

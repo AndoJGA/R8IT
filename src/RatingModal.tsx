@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -27,7 +28,7 @@ export type RatingTarget = {
   targetKey: string;
   title: string;
   subtitle?: string;
-  mediaType?: 'movie' | 'tv' | 'episode';
+  mediaType?: 'movie' | 'tv' | 'season' | 'episode';
   tmdbId?: number;
   showId?: number;
   seasonNumber?: number;
@@ -96,20 +97,29 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
     }
     const parsed = Number.parseFloat(clean);
     if (Number.isFinite(parsed)) {
-      setTraits((prev) => ({ ...prev, [key]: clampTrait(parsed) }));
+      setTraits((prev) => ({ ...prev, [key]: parsed }));
     }
   };
 
   const handleBlurDraft = (key: TraitKey) => {
-    const clamped = clampTrait(traits[key] ?? 0);
-    setTraits((prev) => ({ ...prev, [key]: clamped }));
-    setDrafts((prev) => ({ ...prev, [key]: String(clamped) }));
+    const raw = drafts[key] ?? '';
+    const parsed = Number.parseFloat(raw);
+    if (!Number.isFinite(parsed)) {
+      setDrafts((prev) => ({ ...prev, [key]: String(traits[key] ?? 0) }));
+    }
   };
 
+  const invalidTraits = definitions.filter((trait) => {
+    const val = traits[trait.key];
+    return typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 10;
+  });
+  const hasValidationError = invalidTraits.length > 0;
+
   const handleSave = () => {
+    if (hasValidationError) return;
     const normalizedTraits: TraitScores = {};
     definitions.forEach((trait) => {
-      normalizedTraits[trait.key] = clampTrait(traits[trait.key] ?? 0);
+      normalizedTraits[trait.key] = Math.round((traits[trait.key] ?? 0) * 100) / 100;
     });
     const finalScore = computeWeightedScore(isComedy, normalizedTraits);
     onSave({
@@ -131,9 +141,9 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
   };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible transparent animationType="slide" onRequestClose={() => { Keyboard.dismiss(); onClose(); }}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.backdrop}
       >
         <View style={styles.sheet}>
@@ -163,15 +173,20 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
             </View>
           </View>
 
-          <ScrollView style={styles.traitsScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <View style={styles.traitList}>
-              {definitions.map((trait) => (
-                <View key={trait.key} style={styles.traitRow}>
-                  <View style={styles.traitNameWrap}>
-                    <Text style={styles.traitLabel}>
-                      {trait.label} <Text style={styles.traitWeight}>({Math.round(trait.weight * 100)}%)</Text>
-                    </Text>
-                  </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.traitList}
+            style={styles.traitsScroll}
+          >
+            {definitions.map((trait) => {
+              const val = traits[trait.key] ?? 0;
+              const isInvalid = val < 0 || val > 10;
+              return (
+                <View key={trait.key} style={[styles.traitRow, isInvalid && styles.traitRowInvalid]}>
+                  <Text style={styles.traitLabel}>{trait.label}</Text>
+                  <Text style={styles.traitWeight}>{Math.round(trait.weight * 100)}%</Text>
                   <View style={styles.inputWrap}>
                     <TextInput
                       accessibilityLabel={`${trait.label} score out of 10`}
@@ -183,20 +198,31 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
                       maxLength={5}
                       placeholder="0–10"
                       placeholderTextColor={colors.muted}
-                      style={styles.traitInput}
+                      style={[styles.traitInput, isInvalid && styles.traitInputInvalid]}
                     />
-                    <Text style={styles.inputSuffix}>/ 10</Text>
                   </View>
+                  {isInvalid ? <Text style={styles.traitErrorText}>0–10</Text> : null}
                 </View>
-              ))}
-            </View>
+              );
+            })}
           </ScrollView>
+
+          {hasValidationError ? (
+            <Text style={styles.validationBanner}>
+              All trait scores must be between 0 and 10.
+            </Text>
+          ) : null}
 
           <View style={styles.actions}>
             <Pressable accessibilityRole="button" onPress={onClose} style={styles.cancelBtn}>
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" onPress={handleSave} style={styles.saveBtn}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={hasValidationError}
+              onPress={handleSave}
+              style={[styles.saveBtn, hasValidationError && styles.saveBtnDisabled]}
+            >
               <Ionicons name="star" size={14} color={colors.accentInk} />
               <Text style={styles.saveText}>{existing ? 'Update Rating' : 'Save Rating'}</Text>
             </Pressable>
@@ -259,28 +285,30 @@ const styles = StyleSheet.create({
   scoreValueWrap: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
   scoreValue: { color: colors.accent, fontFamily: typography.displayFamily, fontSize: 36, lineHeight: 38 },
   scoreMax: { color: colors.muted, fontFamily: typography.labelFamily, fontSize: 11 },
-  traitsScroll: { marginTop: 14 },
-  traitList: { gap: 10, paddingBottom: 6 },
+  traitsScroll: { marginTop: 14, flexGrow: 0 },
+  traitList: { flexDirection: 'row', gap: 8, paddingBottom: 6 },
   traitRow: {
-    flexDirection: 'row',
+    width: 88,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
     borderRadius: radius.control,
     backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.line,
   },
-  traitNameWrap: { flex: 1, minWidth: 0 },
-  traitLabel: { color: colors.text, fontFamily: typography.boldFamily, fontSize: 13 },
-  traitWeight: { color: colors.muted, fontFamily: typography.bodyFamily, fontSize: 11 },
-  inputWrap: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  traitRowInvalid: {
+    borderColor: colors.warmText,
+  },
+  traitNameWrap: { alignItems: 'center' },
+  traitLabel: { color: colors.text, fontFamily: typography.boldFamily, fontSize: 11 },
+  traitWeight: { color: colors.muted, fontFamily: typography.bodyFamily, fontSize: 10 },
+  inputWrap: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   traitInput: {
-    width: 64,
+    width: 60,
     height: 36,
-    borderRadius: 10,
+    borderRadius: 9,
     backgroundColor: colors.surfaceRaised,
     borderWidth: 1,
     borderColor: colors.line,
@@ -290,6 +318,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingVertical: 0,
   },
+  traitInputInvalid: {
+    borderColor: colors.warmText,
+    color: colors.warmText,
+  },
+  traitErrorText: { color: colors.warmText, fontFamily: typography.labelFamily, fontSize: 9 },
+  validationBanner: { color: colors.warmText, fontFamily: typography.bodyFamily, fontSize: 11, marginTop: 8, textAlign: 'center' },
+  saveBtnDisabled: { opacity: 0.45 },
   inputSuffix: { color: colors.muted, fontFamily: typography.labelFamily, fontSize: 10 },
   actions: {
     flexDirection: 'row',

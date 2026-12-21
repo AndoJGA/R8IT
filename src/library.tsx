@@ -268,6 +268,35 @@ export function LibraryProvider({
 
     try {
       await setDoc(ref, payload);
+      // Automatically mark rated titles as watched and remove from watchlist.
+      if (
+        (entry.mediaType === 'movie' || entry.mediaType === 'tv' || entry.mediaType === 'episode') &&
+        typeof entry.tmdbId === 'number' &&
+        entry.tmdbId > 0
+      ) {
+        const libRef = doc(db, 'users', uid, 'library', entry.targetKey);
+        const libPayload: LibraryEntry = {
+          itemKey: clampText(entry.targetKey, 64),
+          mediaType: entry.mediaType,
+          tmdbId: Math.trunc(entry.tmdbId),
+          title: clampText(entry.title || 'Untitled', 200),
+          inWatchlist: false,
+          watched: true,
+          updatedAt: Date.now(),
+          ...(typeof entry.showId === 'number' && entry.showId > 0 ? { showId: Math.trunc(entry.showId) } : {}),
+          ...(typeof entry.seasonNumber === 'number' && entry.seasonNumber >= 0
+            ? { seasonNumber: Math.trunc(entry.seasonNumber) }
+            : {}),
+          ...(typeof entry.episodeNumber === 'number' && entry.episodeNumber >= 0
+            ? { episodeNumber: Math.trunc(entry.episodeNumber) }
+            : {}),
+          ...(entry.subtitle ? { subtitle: clampText(entry.subtitle, 200) } : {}),
+          ...(entry.posterPath !== undefined
+            ? { posterPath: entry.posterPath ? clampText(entry.posterPath, 200) : null }
+            : {}),
+        };
+        await setDoc(libRef, libPayload);
+      }
       setSyncError('');
     } catch (error) {
       setSyncError(error instanceof Error ? error.message : 'Could not save rating.');
