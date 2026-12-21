@@ -21,8 +21,6 @@ export const typography = {
   boldFamily: 'R8ITDMBold',
   labelFamily: 'R8ITSpaceMono',
   editorialFamily: 'R8ITPlayfair',
-  condensedFamily: 'R8ITRobotoCondensed',
-  serifFamily: 'R8ITLora',
   modernDisplayFamily: 'R8ITSora',
   modernBodyFamily: 'R8ITManrope',
   modernBoldFamily: 'R8ITManropeBold',

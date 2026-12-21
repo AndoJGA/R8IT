@@ -5,9 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
 import { BebasNeue_400Regular } from '@expo-google-fonts/bebas-neue';
 import { DMSans_400Regular, DMSans_700Bold } from '@expo-google-fonts/dm-sans';
-import { Lora_400Regular } from '@expo-google-fonts/lora';
 import { PlayfairDisplay_400Regular } from '@expo-google-fonts/playfair-display';
-import { RobotoCondensed_400Regular } from '@expo-google-fonts/roboto-condensed';
 import { Sora_400Regular } from '@expo-google-fonts/sora';
 import { Manrope_400Regular, Manrope_700Bold } from '@expo-google-fonts/manrope';
 import { IBMPlexMono_400Regular } from '@expo-google-fonts/ibm-plex-mono';
@@ -79,9 +77,7 @@ export default function App() {
     R8ITBebas: BebasNeue_400Regular,
     R8ITDM: DMSans_400Regular,
     R8ITDMBold: DMSans_700Bold,
-    R8ITLora: Lora_400Regular,
     R8ITPlayfair: PlayfairDisplay_400Regular,
-    R8ITRobotoCondensed: RobotoCondensed_400Regular,
     R8ITSpaceMono: SpaceMono_400Regular,
     R8ITSora: Sora_400Regular,
     R8ITManrope: Manrope_400Regular,

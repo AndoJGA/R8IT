@@ -444,7 +444,6 @@ export default function HomePage({
               Watchlist
             </Text>
             <FlatList
-              horizontal
               data={watchlistItems}
               keyExtractor={(item) => `watchlist-${item.media_type}-${item.id}`}
               renderItem={({ item }) => (
@@ -503,7 +502,6 @@ export default function HomePage({
                   {shelf.title}
                 </Text>
                 <FlatList
-                  horizontal
                   data={shelf.items}
                   keyExtractor={(item) => `${shelf.id}-${item.media_type}-${item.id}`}
                   renderItem={({ item }) => (
