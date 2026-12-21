@@ -12,11 +12,12 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import DetailsPage, { type DetailRoute } from './DetailsPage';
 import ImportModal from './ImportModal';
 import RatingModal, { type RatingTarget } from './RatingModal';
 import { formatFirebaseAuthError } from './firebase';
 import { useLibrary, type LibraryEntry } from './library';
-import { getTraitDefinitions, type RatingEntry } from './rating';
+import { getTraitDefinitions, type RatingEntry, type TraitKey, type TraitScores } from './rating';
 import { imagePath } from './search';
 import { colors, radius, spacing, typography } from './theme';
 
@@ -287,6 +288,29 @@ export default function ProfilePage() {
   const [signingOut, setSigningOut] = useState(false);
   const [editingRating, setEditingRating] = useState<RatingEntry | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [ratingSort, setRatingSort] = useState<'score' | 'recent' | 'enjoyment' | 'story' | 'visuals' | 'audio' | 'pacing' | 'funny'>('score');
+  const [ratingFilter, setRatingFilter] = useState<'titles' | 'movie' | 'tv' | 'all'>('titles');
+  const [watchedFilter, setWatchedFilter] = useState<'titles' | 'movie' | 'tv' | 'all'>('titles');
+  const [showSortMenu, setShowSortMenu] = useState(false);
+  const [showFilterMenu, setShowFilterMenu] = useState(false);
+  const [showWatchedFilterMenu, setShowWatchedFilterMenu] = useState(false);
+  const [detailStack, setDetailStack] = useState<DetailRoute[]>([]);
+
+  const pushItemRoute = (mediaType: 'movie' | 'tv' | 'person', id: number, name: string, posterPath?: string | null) => {
+    const kind = mediaType === 'tv' ? 'show' : mediaType;
+    setDetailStack((prev) => [
+      ...prev,
+      {
+        kind,
+        item: {
+          id,
+          media_type: mediaType,
+          ...(mediaType === 'movie' ? { title: name } : { name }),
+          ...(mediaType === 'person' ? { profile_path: posterPath ?? null } : { poster_path: posterPath ?? null }),
+        },
+      },
+    ]);
+  };
 
   if (authLoading) {
     return (
@@ -306,9 +330,88 @@ export default function ProfilePage() {
 
   const watchedItems = Object.values(libraryItems)
     .filter((entry) => entry.watched)
+    .filter((entry) => {
+      if (watchedFilter === 'all') return true;
+      if (watchedFilter === 'titles') return entry.mediaType === 'movie' || entry.mediaType === 'tv';
+      return entry.mediaType === watchedFilter;
+    })
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
-  const ratingEntries = Object.values(ratings).sort((a, b) => b.updatedAt - a.updatedAt);
+  const sortLabels: Record<typeof ratingSort, string> = {
+    score: 'Overall',
+    recent: 'Recent',
+    enjoyment: 'Enjoyment',
+    story: 'Story',
+    visuals: 'Visuals',
+    audio: 'Audio',
+    pacing: 'Pacing',
+    funny: 'Funny',
+  };
+
+  const filterLabels: Record<typeof ratingFilter, string> = {
+    titles: 'Movies & Shows',
+    movie: 'Movies',
+    tv: 'Shows',
+    all: 'All (incl. Eps)',
+  };
+
+  // Group episode ratings under their parent TV show so rated shows always appear
+  // in Ratings even when only 1 episode has been rated.
+  const groupedShowRatings: RatingEntry[] = [];
+  const episodeGroups = new Map<number, RatingEntry[]>();
+  const rawRatings = Object.values(ratings);
+  const explicitShowIds = new Set(
+    rawRatings.filter((e) => e.mediaType === 'tv' && typeof e.tmdbId === 'number').map((e) => e.tmdbId as number),
+  );
+
+  rawRatings.forEach((entry) => {
+    if (entry.mediaType === 'episode' && typeof entry.showId === 'number' && entry.showId > 0) {
+      const list = episodeGroups.get(entry.showId) ?? [];
+      list.push(entry);
+      episodeGroups.set(entry.showId, list);
+    }
+  });
+
+  episodeGroups.forEach((episodes, showId) => {
+    if (explicitShowIds.has(showId)) return;
+    const avgScore = Math.round((episodes.reduce((sum, e) => sum + e.score, 0) / episodes.length) * 10) / 10;
+    const traitKeys: TraitKey[] = ['enjoyment', 'funny', 'story', 'visuals', 'audio', 'pacing'];
+    const avgTraits: TraitScores = {};
+    traitKeys.forEach((key) => {
+      const vals = episodes.map((e) => e.traits[key]).filter((v): v is number => typeof v === 'number');
+      if (vals.length > 0) {
+        avgTraits[key] = Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 100) / 100;
+      }
+    });
+    const latest = episodes.reduce((a, b) => (a.updatedAt >= b.updatedAt ? a : b));
+    groupedShowRatings.push({
+      targetKey: `tv-${showId}`,
+      title: latest.title,
+      subtitle: `${episodes.length} episode${episodes.length === 1 ? '' : 's'} rated`,
+      mediaType: 'tv',
+      tmdbId: showId,
+      showId,
+      posterPath: latest.posterPath ?? null,
+      isComedy: latest.isComedy,
+      traits: avgTraits,
+      score: avgScore,
+      updatedAt: latest.updatedAt,
+    });
+  });
+
+  const combinedRatings = [...rawRatings, ...groupedShowRatings];
+
+  const ratingEntries = combinedRatings
+    .filter((entry) => {
+      if (ratingFilter === 'all') return true;
+      if (ratingFilter === 'titles') return entry.mediaType === 'movie' || entry.mediaType === 'tv';
+      return entry.mediaType === ratingFilter;
+    })
+    .sort((a, b) => {
+      if (ratingSort === 'recent') return b.updatedAt - a.updatedAt;
+      if (ratingSort === 'score') return b.score - a.score;
+      return (b.traits[ratingSort] ?? -1) - (a.traits[ratingSort] ?? -1);
+    });
   const followedList = Object.values(followedPeople).sort((a, b) => b.followedAt - a.followedAt);
 
   const editingTarget: RatingTarget | null = editingRating
@@ -431,100 +534,231 @@ export default function ProfilePage() {
               body="Tap Watchlist on any movie or show detail screen to save it here."
             />
           ) : (
-            <View style={styles.listStack}>
-              {watchlistItems.map((item) => (
-                <LibraryRow
-                  key={item.itemKey}
-                  item={item}
-                  actionLabel="Remove"
-                  actionIcon="bookmark"
-                  onAction={() => void toggleWatchlist(item)}
-                />
-              ))}
-            </View>
-          )
-        ) : null}
-
-        {section === 'Watched' ? (
-          watchedItems.length === 0 ? (
-            <EmptySection
-              icon="checkmark-circle-outline"
-              title="Nothing watched yet"
-              body="Mark movies, shows, or episodes as watched to track progress and unlock episode stills."
-            />
-          ) : (
-            <View style={styles.listStack}>
-              {watchedItems.map((item) => (
-                <LibraryRow
-                  key={item.itemKey}
-                  item={item}
-                  actionLabel="Unwatch"
-                  actionIcon="checkmark-circle"
-                  onAction={() => void toggleWatched(item)}
-                />
-              ))}
-            </View>
-          )
-        ) : null}
-
-        {section === 'Ratings' ? (
-          ratingEntries.length === 0 ? (
-            <EmptySection
-              icon="star-outline"
-              title="No ratings yet"
-              body="Rate movies or episodes using the trait breakdown to see your scores here."
-            />
-          ) : (
-            <View style={styles.listStack}>
-              {ratingEntries.map((entry) => {
-                const traits = getTraitDefinitions(entry.isComedy);
+            <View style={styles.posterGrid}>
+              {watchlistItems.map((item) => {
+                const uri = imagePath(item.posterPath, 'w185');
                 return (
-                  <View key={entry.targetKey} style={styles.ratingCard}>
-                    <View style={styles.ratingTop}>
-                      <View style={styles.rowBody}>
-                        <Text style={styles.rowKicker}>{entry.isComedy ? 'COMEDY FORMULA' : 'STANDARD FORMULA'}</Text>
-                        <Text numberOfLines={2} style={styles.rowTitle}>
-                          {entry.title}
-                        </Text>
-                        {entry.subtitle ? <Text style={styles.rowSubtitle}>{entry.subtitle}</Text> : null}
-                      </View>
-                      <View style={styles.scoreBadge}>
-                        <Text style={styles.scoreBadgeValue}>{entry.score}</Text>
-                        <Text style={styles.scoreBadgeMax}>/100</Text>
-                      </View>
-                    </View>
-                    <View style={styles.traitSummaryRow}>
-                      {traits.map((trait) => (
-                        <View key={trait.key} style={styles.traitChip}>
-                          <Text style={styles.traitChipText}>
-                            {trait.label} {entry.traits[trait.key] ?? 0}
-                          </Text>
+                  <View key={item.itemKey} style={styles.gridCell}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={item.title}
+                      onPress={() => {
+                        const mediaType = item.mediaType === 'episode' ? 'tv' : item.mediaType;
+                        const targetId = item.mediaType === 'episode' ? (item.showId ?? item.tmdbId) : item.tmdbId;
+                        pushItemRoute(mediaType, targetId, item.title, item.posterPath);
+                      }}
+                      style={({ pressed }) => [styles.gridPoster, pressed && styles.pressed]}
+                    >
+                      {uri ? (
+                        <Image source={{ uri }} resizeMode="cover" style={styles.fillImage} />
+                      ) : (
+                        <View style={styles.gridPlaceholder}>
+                          <Ionicons name="film-outline" size={20} color={colors.muted} />
                         </View>
-                      ))}
-                    </View>
-                    <View style={styles.ratingActions}>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => setEditingRating(entry)}
-                        style={({ pressed }) => [styles.rowActionBtn, pressed && styles.pressed]}
-                      >
-                        <Ionicons name="create-outline" size={14} color={colors.accent} />
-                        <Text style={styles.rowActionText}>Edit</Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => void deleteRating(entry.targetKey)}
-                        style={({ pressed }) => [styles.rowActionBtn, pressed && styles.pressed]}
-                      >
-                        <Ionicons name="trash-outline" size={14} color={colors.muted} />
-                        <Text style={styles.deleteText}>Delete</Text>
-                      </Pressable>
-                    </View>
+                      )}
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${item.title} from watchlist`}
+                      onPress={() => void toggleWatchlist(item)}
+                      style={styles.bookmarkOverlay}
+                    >
+                      <Ionicons name="bookmark" size={12} color={colors.accent} />
+                    </Pressable>
                   </View>
                 );
               })}
             </View>
           )
+        ) : null}
+
+        {section === 'Watched' ? (
+          <>
+            <View style={styles.controlsRow}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setShowWatchedFilterMenu((v) => !v)}
+                style={[styles.controlBtn, showWatchedFilterMenu && styles.controlBtnActive]}
+              >
+                <Ionicons name="filter-outline" size={14} color={colors.accent} />
+                <Text style={styles.controlBtnText}>Filter: {filterLabels[watchedFilter]}</Text>
+              </Pressable>
+            </View>
+
+            {showWatchedFilterMenu ? (
+              <View style={styles.menuWrap}>
+                {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((key) => (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setWatchedFilter(key);
+                      setShowWatchedFilterMenu(false);
+                    }}
+                    style={[styles.menuChip, watchedFilter === key && styles.menuChipActive]}
+                  >
+                    <Text style={[styles.menuChipText, watchedFilter === key && styles.menuChipTextActive]}>
+                      {filterLabels[key]}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {watchedItems.length === 0 ? (
+              <EmptySection
+                icon="checkmark-circle-outline"
+                title="Nothing watched yet"
+                body="Rate movies, shows, or episodes to automatically mark them watched."
+              />
+            ) : (
+              <View style={styles.posterGrid}>
+                {watchedItems.map((item) => {
+                  const uri = imagePath(item.posterPath, 'w185');
+                  return (
+                    <View key={item.itemKey} style={styles.gridCell}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={item.title}
+                        onPress={() => {
+                          const mediaType = item.mediaType === 'episode' ? 'tv' : item.mediaType;
+                          const targetId = item.mediaType === 'episode' ? (item.showId ?? item.tmdbId) : item.tmdbId;
+                          pushItemRoute(mediaType, targetId, item.title, item.posterPath);
+                        }}
+                        style={({ pressed }) => [styles.gridPoster, pressed && styles.pressed]}
+                      >
+                        {uri ? (
+                          <Image source={{ uri }} resizeMode="cover" style={styles.fillImage} />
+                        ) : (
+                          <View style={styles.gridPlaceholder}>
+                            <Ionicons name="film-outline" size={20} color={colors.muted} />
+                          </View>
+                        )}
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </>
+        ) : null}
+
+        {section === 'Ratings' ? (
+          <>
+            <View style={styles.controlsRow}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setShowSortMenu((v) => !v);
+                  setShowFilterMenu(false);
+                }}
+                style={[styles.controlBtn, showSortMenu && styles.controlBtnActive]}
+              >
+                <Ionicons name="swap-vertical-outline" size={14} color={colors.accent} />
+                <Text style={styles.controlBtnText}>Sort: {sortLabels[ratingSort]}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setShowFilterMenu((v) => !v);
+                  setShowSortMenu(false);
+                }}
+                style={[styles.controlBtn, showFilterMenu && styles.controlBtnActive]}
+              >
+                <Ionicons name="filter-outline" size={14} color={colors.accent} />
+                <Text style={styles.controlBtnText}>Filter: {filterLabels[ratingFilter]}</Text>
+              </Pressable>
+            </View>
+
+            {showSortMenu ? (
+              <View style={styles.menuWrap}>
+                {(Object.keys(sortLabels) as (keyof typeof sortLabels)[]).map((key) => (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setRatingSort(key);
+                      setShowSortMenu(false);
+                    }}
+                    style={[styles.menuChip, ratingSort === key && styles.menuChipActive]}
+                  >
+                    <Text style={[styles.menuChipText, ratingSort === key && styles.menuChipTextActive]}>
+                      {sortLabels[key]}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {showFilterMenu ? (
+              <View style={styles.menuWrap}>
+                {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((key) => (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setRatingFilter(key);
+                      setShowFilterMenu(false);
+                    }}
+                    style={[styles.menuChip, ratingFilter === key && styles.menuChipActive]}
+                  >
+                    <Text style={[styles.menuChipText, ratingFilter === key && styles.menuChipTextActive]}>
+                      {filterLabels[key]}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {ratingEntries.length === 0 ? (
+              <EmptySection
+                icon="star-outline"
+                title="No matching ratings"
+                body="Try changing the filter or rate a movie or show to see it here."
+              />
+            ) : (
+              <View style={styles.posterGrid}>
+                {ratingEntries.map((entry) => {
+                  const uri = imagePath(entry.posterPath, 'w185');
+                  const overallText = entry.score.toFixed(1).replace(/\.0$/, '');
+                  const isTraitSort = ratingSort !== 'score' && ratingSort !== 'recent';
+                  const traitRaw = isTraitSort ? entry.traits[ratingSort] : undefined;
+                  const traitText =
+                    typeof traitRaw === 'number' ? (traitRaw * 10).toFixed(1).replace(/\.0$/, '') : null;
+                  const displayScore = traitText ? `${overallText}(${traitText})` : overallText;
+                  return (
+                    <View key={entry.targetKey} style={styles.gridCell}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${entry.title}, rated ${displayScore}`}
+                        onPress={() => {
+                          if (entry.mediaType === 'movie' && entry.tmdbId) {
+                            pushItemRoute('movie', entry.tmdbId, entry.title, entry.posterPath);
+                          } else if (entry.showId || entry.tmdbId) {
+                            pushItemRoute('tv', entry.showId ?? entry.tmdbId!, entry.title, entry.posterPath);
+                          } else {
+                            setEditingRating(entry);
+                          }
+                        }}
+                        style={({ pressed }) => [styles.gridPoster, pressed && styles.pressed]}
+                      >
+                        {uri ? (
+                          <Image source={{ uri }} resizeMode="cover" style={styles.fillImage} />
+                        ) : (
+                          <View style={styles.gridPlaceholder}>
+                            <Ionicons name="star-outline" size={20} color={colors.muted} />
+                          </View>
+                        )}
+                        <View style={styles.gridScoreBadge}>
+                          <Text style={styles.gridScoreText}>{displayScore}</Text>
+                        </View>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </>
         ) : null}
 
         {section === 'Following' ? (
@@ -535,32 +769,32 @@ export default function ProfilePage() {
               body="Tap Follow on any actor or director detail page to keep track of them."
             />
           ) : (
-            <View style={styles.listStack}>
+            <View style={styles.posterGrid}>
               {followedList.map((person) => {
                 const avatarUri = imagePath(person.profilePath, 'w185');
-                const role = person.department === 'Directing' ? 'DIRECTOR' : 'ACTOR';
                 return (
-                  <View key={person.personId} style={styles.itemRow}>
-                    <View style={styles.personAvatar}>
+                  <View key={person.personId} style={styles.gridCell}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={person.name}
+                      onPress={() => pushItemRoute('person', person.personId, person.name, person.profilePath)}
+                      style={({ pressed }) => [styles.gridPoster, pressed && styles.pressed]}
+                    >
                       {avatarUri ? (
                         <Image source={{ uri: avatarUri }} resizeMode="cover" style={styles.fillImage} />
                       ) : (
-                        <Ionicons name="person-outline" size={20} color={colors.muted} />
+                        <View style={styles.gridPlaceholder}>
+                          <Ionicons name="person-outline" size={20} color={colors.muted} />
+                        </View>
                       )}
-                    </View>
-                    <View style={styles.rowBody}>
-                      <Text style={styles.rowKicker}>{role}</Text>
-                      <Text numberOfLines={1} style={styles.rowTitle}>
-                        {person.name}
-                      </Text>
-                    </View>
+                    </Pressable>
                     <Pressable
                       accessibilityRole="button"
+                      accessibilityLabel={`Unfollow ${person.name}`}
                       onPress={() => void toggleFollowPerson(person)}
-                      style={({ pressed }) => [styles.rowActionBtn, pressed && styles.pressed]}
+                      style={styles.bookmarkOverlay}
                     >
-                      <Ionicons name="checkmark-circle" size={14} color={colors.accent} />
-                      <Text style={styles.rowActionText}>Following</Text>
+                      <Ionicons name="checkmark" size={12} color={colors.accent} />
                     </Pressable>
                   </View>
                 );
@@ -569,6 +803,19 @@ export default function ProfilePage() {
           )
         ) : null}
       </ScrollView>
+
+      {detailStack.length > 0 ? (
+        <View style={StyleSheet.absoluteFill}>
+          <DetailsPage
+            route={detailStack[detailStack.length - 1]}
+            canPopToRoot={detailStack.length > 1}
+            onBack={() => setDetailStack((prev) => prev.slice(0, -1))}
+            onCloseAll={() => setDetailStack([])}
+            onNavigate={(route) => setDetailStack((prev) => [...prev, route])}
+            onSelectGenre={() => setDetailStack([])}
+          />
+        </View>
+      ) : null}
 
       <ImportModal visible={importOpen} onClose={() => setImportOpen(false)} />
 
@@ -840,4 +1087,104 @@ const styles = StyleSheet.create({
   emptyTitle: { color: colors.text, fontFamily: typography.boldFamily, fontSize: 16, marginTop: 12 },
   emptyBody: { color: colors.muted, fontFamily: typography.bodyFamily, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 6 },
   pressed: { opacity: 0.78 },
+  posterGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  gridCell: {
+    width: '23%',
+    position: 'relative',
+  },
+  gridPoster: {
+    width: '100%',
+    aspectRatio: 0.68,
+    borderRadius: 7,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  gridPlaceholder: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bookmarkOverlay: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 22,
+    height: 22,
+    borderRadius: 5,
+    backgroundColor: 'rgba(6,14,26,0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gridScoreBadge: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderRadius: 5,
+    backgroundColor: 'rgba(6,14,26,0.88)',
+  },
+  gridScoreText: {
+    color: colors.accent,
+    fontFamily: typography.boldFamily,
+    fontSize: 9,
+  },
+  controlsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  controlBtn: {
+    flex: 1,
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 7,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  controlBtnActive: {
+    borderColor: colors.accent,
+    backgroundColor: colors.navActive,
+  },
+  controlBtnText: {
+    color: colors.text,
+    fontFamily: typography.boldFamily,
+    fontSize: 11,
+  },
+  menuWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
+  },
+  menuChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 7,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  menuChipActive: {
+    backgroundColor: colors.navActive,
+    borderColor: colors.accent,
+  },
+  menuChipText: {
+    color: colors.muted,
+    fontFamily: typography.boldFamily,
+    fontSize: 11,
+  },
+  menuChipTextActive: {
+    color: colors.accent,
+  },
 });
