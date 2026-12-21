@@ -506,7 +506,7 @@ const styles = StyleSheet.create({
   modalIconWrap: {
     width: 54,
     height: 54,
-    borderRadius: 27,
+    borderRadius: 7,
     backgroundColor: colors.surfaceRaised,
     borderWidth: 1,
     borderColor: colors.line,

@@ -837,7 +837,7 @@ const styles = StyleSheet.create({
   authBadge: {
     width: 60,
     height: 60,
-    borderRadius: 30,
+    borderRadius: 7,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.line,
@@ -857,7 +857,7 @@ const styles = StyleSheet.create({
     padding: 4,
     marginTop: 22,
   },
-  modePill: { flex: 1, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  modePill: { flex: 1, height: 36, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
   modePillActive: { backgroundColor: colors.accent },
   modeText: { color: colors.muted, fontFamily: typography.boldFamily, fontSize: 12 },
   modeTextActive: { color: colors.accentInk },
@@ -889,7 +889,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 7,
     backgroundColor: 'rgba(216,190,131,0.12)',
     borderWidth: 1,
     borderColor: colors.accent,
@@ -931,7 +931,7 @@ const styles = StyleSheet.create({
   avatarCircle: {
     width: 46,
     height: 46,
-    borderRadius: 23,
+    borderRadius: 7,
     backgroundColor: colors.surfaceRaised,
     borderWidth: 1,
     borderColor: colors.line,
@@ -1008,7 +1008,7 @@ const styles = StyleSheet.create({
   posterThumb: {
     width: 48,
     aspectRatio: 0.68,
-    borderRadius: 8,
+    borderRadius: 5,
     backgroundColor: colors.surfaceRaised,
     overflow: 'hidden',
     alignItems: 'center',
@@ -1017,7 +1017,7 @@ const styles = StyleSheet.create({
   episodeThumb: {
     width: 72,
     aspectRatio: 16 / 9,
-    borderRadius: 8,
+    borderRadius: 5,
     backgroundColor: colors.surfaceRaised,
     overflow: 'hidden',
     alignItems: 'center',
@@ -1026,7 +1026,7 @@ const styles = StyleSheet.create({
   personAvatar: {
     width: 48,
     height: 48,
-    borderRadius: 24,
+    borderRadius: 7,
     backgroundColor: colors.surfaceRaised,
     overflow: 'hidden',
     alignItems: 'center',
@@ -1076,7 +1076,7 @@ const styles = StyleSheet.create({
   traitChip: {
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 8,
+    borderRadius: 5,
     backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.line,

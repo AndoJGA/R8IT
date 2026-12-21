@@ -364,7 +364,7 @@ const styles = StyleSheet.create({
   monthBtn: {
     width: 34,
     height: 34,
-    borderRadius: 8,
+    borderRadius: 5,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.line,
@@ -397,7 +397,7 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 8,
+    borderRadius: 5,
     gap: 3,
   },
   dayCellSelected: {
@@ -415,7 +415,7 @@ const styles = StyleSheet.create({
   eventDot: {
     width: 5,
     height: 5,
-    borderRadius: 2.5,
+    borderRadius: 3,
     backgroundColor: colors.accent,
   },
   eventDotSelected: {
@@ -436,7 +436,7 @@ const styles = StyleSheet.create({
   posterCard: {
     width: '31%',
     aspectRatio: 0.68,
-    borderRadius: 10,
+    borderRadius: 9,
     backgroundColor: colors.surfaceRaised,
     overflow: 'hidden',
   },
@@ -450,7 +450,7 @@ const styles = StyleSheet.create({
     top: 7,
     left: 7,
     backgroundColor: 'rgba(6,14,26,0.9)',
-    borderRadius: 6,
+    borderRadius: 5,
     paddingHorizontal: 6,
     paddingVertical: 3,
   },

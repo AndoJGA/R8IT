@@ -41,7 +41,7 @@ export const spacing = {
 } as const;
 
 export const radius = {
-  control: 14,
-  card: 20,
-  pill: 22,
+  control: 5,
+  card: 7,
+  pill: 7,
 } as const;

@@ -439,7 +439,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 29,
     justifyContent: 'center',
-    borderRadius: 16,
+    borderRadius: 7,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.line,
@@ -498,7 +498,7 @@ const styles = StyleSheet.create({
   genreBack: {
     width: 40,
     height: 40,
-    borderRadius: 13,
+    borderRadius: 7,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.line,

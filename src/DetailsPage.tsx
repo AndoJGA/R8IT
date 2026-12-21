@@ -1249,9 +1249,9 @@ const styles = StyleSheet.create({
   railCard: { width: 112 },
   personTile: { width: 92, alignItems: 'center' },
   personAvatar: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
+    width: 62,
+    aspectRatio: 0.68,
+    borderRadius: 7,
     backgroundColor: colors.surfaceRaised,
     borderWidth: 1,
     borderColor: colors.line,
@@ -1277,7 +1277,7 @@ const styles = StyleSheet.create({
   seasonThumb: {
     width: 50,
     aspectRatio: 0.68,
-    borderRadius: 8,
+    borderRadius: 5,
     backgroundColor: colors.surfaceRaised,
     overflow: 'hidden',
     alignItems: 'center',
@@ -1341,7 +1341,7 @@ const styles = StyleSheet.create({
   episodeStillWrap: {
     width: 98,
     aspectRatio: 16 / 9,
-    borderRadius: 8,
+    borderRadius: 5,
     backgroundColor: colors.surfaceRaised,
     overflow: 'hidden',
     alignItems: 'center',
@@ -1350,7 +1350,7 @@ const styles = StyleSheet.create({
   spoilerBadge: {
     position: 'absolute',
     padding: 5,
-    borderRadius: 12,
+    borderRadius: 5,
     backgroundColor: 'rgba(6,14,26,0.82)',
     borderWidth: 1,
     borderColor: colors.line,

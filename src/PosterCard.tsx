@@ -84,7 +84,7 @@ export default memo(PosterCard);
 const styles = StyleSheet.create({
   card: { width: '31%' },
   pressed: { opacity: 0.78 },
-  art: { width: '100%', aspectRatio: 0.68, backgroundColor: colors.surfaceRaised, borderRadius: 12, overflow: 'hidden' },
+  art: { width: '100%', aspectRatio: 0.68, backgroundColor: colors.surfaceRaised, borderRadius: 9, overflow: 'hidden' },
   image: { width: '100%', height: '100%' },
   score: {
     position: 'absolute',
