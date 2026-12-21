@@ -13,7 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import PosterCard from './PosterCard';
 import RatingModal, { type RatingTarget } from './RatingModal';
-import { episodeLibraryKey, movieLibraryKey, showLibraryKey, useLibrary } from './library';
+import { episodeLibraryKey, movieLibraryKey, seasonLibraryKey, showLibraryKey, useLibrary } from './library';
 import { episodeRatingKey, movieRatingKey, showRatingKey } from './rating';
 import {
   categoryFor,
@@ -309,7 +309,7 @@ function RateButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={rated ? `Edit rating (${score} out of 100)` : label}
-      onPress={onPress}
+      onPress={(event) => { event.stopPropagation(); onPress(); }}
       style={({ pressed }) => [
         iconOnly ? styles.iconActionBtn : compact ? styles.compactRateBtn : styles.actionBtn,
         rated ? styles.rateBtnActive : styles.rateBtnIdle,
@@ -366,6 +366,19 @@ function TogglePillButton({
   );
 }
 
+function FavoriteButton({ active, onPress }: { active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={active ? 'Remove from favorites' : 'Add to favorites'}
+      onPress={(event) => { event.stopPropagation(); onPress(); }}
+      style={({ pressed }) => [styles.compactRateBtn, pressed && styles.pressed]}
+    >
+      <Ionicons name={active ? 'heart' : 'heart-outline'} size={14} color={active ? colors.accent : colors.muted} />
+    </Pressable>
+  );
+}
+
 function MovieOrShowDetail({
   route,
   details,
@@ -381,7 +394,7 @@ function MovieOrShowDetail({
   onSelectGenre: (genre: GenreSelection) => void;
   onRate: (target: RatingTarget) => void;
 }) {
-  const { getRating, isInWatchlist, isWatched, toggleWatchlist, toggleWatched } = useLibrary();
+  const { getRating, isInWatchlist, isFavorite, toggleWatchlist, toggleFavorite } = useLibrary();
   const [logoFailed, setLogoFailed] = useState(false);
 
   useEffect(() => {
@@ -396,7 +409,7 @@ function MovieOrShowDetail({
   const titleRating = getRating(isShow ? showRatingKey(details.id) : movieRatingKey(details.id));
   const libraryKey = isShow ? showLibraryKey(details.id) : movieLibraryKey(details.id);
   const inWatchlist = isInWatchlist(libraryKey);
-  const watched = isWatched(libraryKey);
+  const favorite = isFavorite(libraryKey);
   const libraryInput = {
     itemKey: libraryKey,
     mediaType: (isShow ? 'tv' : 'movie') as 'movie' | 'tv',
@@ -480,12 +493,12 @@ function MovieOrShowDetail({
               />
               <TogglePillButton
                 iconOnly
-                active={watched}
-                activeIcon="checkmark-circle"
-                idleIcon="checkmark-circle-outline"
-                activeLabel="Mark unwatched"
-                idleLabel="Mark watched"
-                onPress={() => void toggleWatched(libraryInput)}
+                active={favorite}
+                activeIcon="heart"
+                idleIcon="heart-outline"
+                activeLabel="Remove from favorites"
+                idleLabel="Add to favorites"
+                onPress={() => void toggleFavorite(libraryInput)}
               />
               <RateButton
                 iconOnly
@@ -560,6 +573,19 @@ function MovieOrShowDetail({
                         .join(' · ')}
                     </Text>
                   </View>
+                  <FavoriteButton
+                    active={isFavorite(seasonLibraryKey(details.id, season.season_number))}
+                    onPress={() => void toggleFavorite({
+                      itemKey: seasonLibraryKey(details.id, season.season_number),
+                      mediaType: 'season',
+                      tmdbId: season.id,
+                      showId: details.id,
+                      seasonNumber: season.season_number,
+                      title: displayTitle(details),
+                      subtitle: season.name,
+                      posterPath: season.poster_path ?? details.poster_path ?? null,
+                    })}
+                  />
                   <Ionicons name="chevron-forward" size={18} color={colors.muted} />
                 </Pressable>
               );
@@ -699,7 +725,8 @@ function SeasonDetail({
   onNavigate: (route: DetailRoute) => void;
   onRate: (target: RatingTarget) => void;
 }) {
-  const { getRating, isWatched, toggleWatched } = useLibrary();
+  const { getRating, isFavorite, toggleFavorite } = useLibrary();
+  const seasonKey = seasonLibraryKey(route.showId, season.season_number);
   const posterUri = imagePath(season.poster_path ?? route.season.poster_path, 'w342');
   const seasonYear = (season.air_date ?? route.season.air_date ?? '').slice(0, 4);
 
@@ -721,6 +748,19 @@ function SeasonDetail({
               .filter(Boolean)
               .join(' · ')}
           </Text>
+          <FavoriteButton
+            active={isFavorite(seasonKey)}
+            onPress={() => void toggleFavorite({
+              itemKey: seasonKey,
+              mediaType: 'season',
+              tmdbId: route.season.id,
+              showId: route.showId,
+              seasonNumber: season.season_number,
+              title: route.showTitle,
+              subtitle: season.name,
+              posterPath: season.poster_path ?? route.season.poster_path ?? null,
+            })}
+          />
         </View>
       </View>
 
@@ -730,17 +770,16 @@ function SeasonDetail({
         </Section>
       ) : null}
 
-      <Section title="EPISODES" right="UNWATCHED STILLS BLURRED">
+      <Section title="EPISODES">
         {season.episodes.length === 0 ? (
           <StateNotice icon="tv-outline" title="No episodes yet" message="TMDB has not listed episodes for this season." />
         ) : (
           <View style={styles.listStack}>
             {season.episodes.map((episode) => {
               const stillUri = imagePath(episode.still_path, 'w300');
-              const runtime = formatRuntime(episode.runtime);
               const targetKey = episodeRatingKey(route.showId, season.season_number, episode.episode_number);
               const epLibraryKey = episodeLibraryKey(route.showId, season.season_number, episode.episode_number);
-              const epWatched = isWatched(epLibraryKey);
+              const epFavorite = isFavorite(epLibraryKey);
               const existingRating = getRating(targetKey);
               const episodeCode = `S${String(season.season_number).padStart(2, '0')}E${String(episode.episode_number).padStart(2, '0')}`;
               return (
@@ -761,52 +800,31 @@ function SeasonDetail({
                 >
                   <View style={styles.episodeStillWrap}>
                     {stillUri ? (
-                      <>
-                        <Image
-                          source={{ uri: stillUri }}
-                          resizeMode="cover"
-                          blurRadius={epWatched ? 0 : 18}
-                          style={styles.fillImage}
-                        />
-                        {!epWatched ? (
-                          <View style={styles.spoilerBadge}>
-                            <Ionicons name="eye-off-outline" size={12} color={colors.accent} />
-                          </View>
-                        ) : null}
-                      </>
+                      <Image source={{ uri: stillUri }} resizeMode="cover" style={styles.fillImage} />
                     ) : (
                       <Ionicons name="film-outline" size={18} color={colors.muted} />
                     )}
                   </View>
-                  <View style={styles.rowBody}>
-                    <Text style={styles.episodeNumber}>EPISODE {String(episode.episode_number).padStart(2, '0')}</Text>
+                  <View style={styles.episodeInfoColumn}>
+                    <Text style={styles.episodeNumber}>EP {episode.episode_number}</Text>
                     <Text numberOfLines={2} style={styles.rowTitle}>
                       {episode.name}
                     </Text>
-                    <Text style={styles.rowMeta}>{[episode.air_date, runtime].filter(Boolean).join(' · ') || 'TBA'}</Text>
-                  </View>
-                  <View style={styles.episodeRowActions}>
-                    <TogglePillButton
-                      compact
-                      active={epWatched}
-                      activeIcon="checkmark-circle"
-                      idleIcon="checkmark-circle-outline"
-                      activeLabel=""
-                      idleLabel=""
-                      onPress={() =>
-                        void toggleWatched({
-                          itemKey: epLibraryKey,
-                          mediaType: 'episode',
-                          tmdbId: episode.id,
-                          showId: route.showId,
-                          seasonNumber: season.season_number,
-                          episodeNumber: episode.episode_number,
-                          title: episode.name,
-                          subtitle: `${route.showTitle} · ${episodeCode}`,
-                          posterPath: episode.still_path ?? null,
-                          ...(episode.air_date ? { year: episode.air_date.slice(0, 4) } : {}),
-                        })
-                      }
+                    <Text style={styles.rowMeta}>{episode.runtime ? `${episode.runtime} min` : 'Runtime unavailable'}</Text>
+                    <View style={styles.episodeRowActions}>
+                    <FavoriteButton
+                      active={epFavorite}
+                      onPress={() => void toggleFavorite({
+                        itemKey: epLibraryKey,
+                        mediaType: 'episode',
+                        tmdbId: episode.id,
+                        showId: route.showId,
+                        seasonNumber: season.season_number,
+                        episodeNumber: episode.episode_number,
+                        title: episode.name,
+                        subtitle: `${route.showTitle} · ${episodeCode}`,
+                        posterPath: episode.still_path ?? null,
+                      })}
                     />
                     <RateButton
                       compact
@@ -827,8 +845,8 @@ function SeasonDetail({
                         })
                       }
                     />
+                    </View>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.muted} />
                 </Pressable>
               );
             })}
@@ -850,11 +868,11 @@ function EpisodeDetail({
   onNavigate: (route: DetailRoute) => void;
   onRate: (target: RatingTarget) => void;
 }) {
-  const { getRating, isWatched, toggleWatched } = useLibrary();
+  const { getRating, isFavorite, toggleFavorite } = useLibrary();
   const stillUri = imagePath(episode.still_path, 'w780');
   const runtime = formatRuntime(episode.runtime);
   const epLibraryKey = episodeLibraryKey(route.showId, route.seasonNumber, episode.episode_number);
-  const watched = isWatched(epLibraryKey);
+  const favorite = isFavorite(epLibraryKey);
   const targetKey = episodeRatingKey(route.showId, route.seasonNumber, episode.episode_number);
   const existingRating = getRating(targetKey);
   const episodeCode = `S${String(route.seasonNumber).padStart(2, '0')}E${String(episode.episode_number).padStart(2, '0')}`;
@@ -885,7 +903,6 @@ function EpisodeDetail({
             <Image
               source={{ uri: stillUri }}
               resizeMode="cover"
-              blurRadius={watched ? 0 : 24}
               style={styles.fillImage}
             />
             <LinearGradient colors={['rgba(6,14,26,0.1)', 'rgba(6,14,26,0.85)']} style={styles.heroGradient} />
@@ -895,12 +912,6 @@ function EpisodeDetail({
             <Ionicons name="tv-outline" size={34} color={colors.muted} />
           </View>
         )}
-        {!watched ? (
-          <View style={styles.spoilerOverlay}>
-            <Ionicons name="eye-off-outline" size={16} color={colors.accent} />
-            <Text style={styles.spoilerOverlayText}>SPOILER BLUR · MARK WATCHED TO REVEAL</Text>
-          </View>
-        ) : null}
       </View>
 
       <View style={styles.episodeHeaderBlock}>
@@ -917,26 +928,19 @@ function EpisodeDetail({
               <Text style={styles.ratingPillText}>TMDB {episode.vote_average.toFixed(1)}</Text>
             </View>
           ) : null}
-          <TogglePillButton
-            active={watched}
-            activeIcon="checkmark-circle"
-            idleIcon="checkmark-circle-outline"
-            activeLabel="Watched"
-            idleLabel="Mark Watched"
-            onPress={() =>
-              void toggleWatched({
-                itemKey: epLibraryKey,
-                mediaType: 'episode',
-                tmdbId: episode.id,
-                showId: route.showId,
-                seasonNumber: route.seasonNumber,
-                episodeNumber: episode.episode_number,
-                title: episode.name,
-                subtitle: `${route.showTitle} · ${episodeCode}`,
-                posterPath: episode.still_path ?? null,
-                ...(episode.air_date ? { year: episode.air_date.slice(0, 4) } : {}),
-              })
-            }
+          <FavoriteButton
+            active={favorite}
+            onPress={() => void toggleFavorite({
+              itemKey: epLibraryKey,
+              mediaType: 'episode',
+              tmdbId: episode.id,
+              showId: route.showId,
+              seasonNumber: route.seasonNumber,
+              episodeNumber: episode.episode_number,
+              title: episode.name,
+              subtitle: `${route.showTitle} · ${episodeCode}`,
+              posterPath: episode.still_path ?? null,
+            })}
           />
           <RateButton
             score={existingRating?.score}
@@ -1339,8 +1343,8 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
   },
   episodeStillWrap: {
-    width: 98,
-    aspectRatio: 16 / 9,
+    width: 56,
+    aspectRatio: 0.68,
     borderRadius: 5,
     backgroundColor: colors.surfaceRaised,
     overflow: 'hidden',
@@ -1357,6 +1361,7 @@ const styles = StyleSheet.create({
   },
   episodeNumber: { color: colors.accent, fontFamily: typography.labelFamily, fontSize: 9, letterSpacing: 0.8 },
   episodeRowActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  episodeInfoColumn: { flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 4 },
   syncBanner: {
     marginHorizontal: spacing.page,
     marginBottom: 6,

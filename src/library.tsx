@@ -30,7 +30,7 @@ export type FollowEntry = {
   followedAt: number;
 };
 
-export type LibraryMediaType = 'movie' | 'tv' | 'episode';
+export type LibraryMediaType = 'movie' | 'tv' | 'season' | 'episode';
 
 export type LibraryItemInput = {
   itemKey: string;
@@ -47,7 +47,7 @@ export type LibraryItemInput = {
 
 export type LibraryEntry = LibraryItemInput & {
   inWatchlist: boolean;
-  watched: boolean;
+  favorite?: boolean;
   updatedAt: number;
 };
 
@@ -61,6 +61,10 @@ export function showLibraryKey(showId: number) {
 
 export function episodeLibraryKey(showId: number, seasonNumber: number, episodeNumber: number) {
   return `episode-${showId}-s${seasonNumber}-e${episodeNumber}`;
+}
+
+export function seasonLibraryKey(showId: number, seasonNumber: number) {
+  return `season-${showId}-s${seasonNumber}`;
 }
 
 type LibraryContextValue = {
@@ -80,9 +84,9 @@ type LibraryContextValue = {
   deleteRating: (targetKey: string) => Promise<void>;
   getLibraryItem: (itemKey: string) => LibraryEntry | undefined;
   isInWatchlist: (itemKey: string) => boolean;
-  isWatched: (itemKey: string) => boolean;
+  isFavorite: (itemKey: string) => boolean;
+  toggleFavorite: (item: LibraryItemInput) => Promise<void>;
   toggleWatchlist: (item: LibraryItemInput) => Promise<void>;
-  toggleWatched: (item: LibraryItemInput) => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string, displayName?: string) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
@@ -268,34 +272,32 @@ export function LibraryProvider({
 
     try {
       await setDoc(ref, payload);
-      // Automatically mark rated titles as watched and remove from watchlist.
+      // A rating clears the watchlist flag while preserving an independent favorite.
       if (
         (entry.mediaType === 'movie' || entry.mediaType === 'tv' || entry.mediaType === 'episode') &&
         typeof entry.tmdbId === 'number' &&
         entry.tmdbId > 0
       ) {
-        const libRef = doc(db, 'users', uid, 'library', entry.targetKey);
-        const libPayload: LibraryEntry = {
-          itemKey: clampText(entry.targetKey, 64),
-          mediaType: entry.mediaType,
-          tmdbId: Math.trunc(entry.tmdbId),
-          title: clampText(entry.title || 'Untitled', 200),
-          inWatchlist: false,
-          watched: true,
-          updatedAt: Date.now(),
-          ...(typeof entry.showId === 'number' && entry.showId > 0 ? { showId: Math.trunc(entry.showId) } : {}),
-          ...(typeof entry.seasonNumber === 'number' && entry.seasonNumber >= 0
-            ? { seasonNumber: Math.trunc(entry.seasonNumber) }
-            : {}),
-          ...(typeof entry.episodeNumber === 'number' && entry.episodeNumber >= 0
-            ? { episodeNumber: Math.trunc(entry.episodeNumber) }
-            : {}),
-          ...(entry.subtitle ? { subtitle: clampText(entry.subtitle, 200) } : {}),
-          ...(entry.posterPath !== undefined
-            ? { posterPath: entry.posterPath ? clampText(entry.posterPath, 200) : null }
-            : {}),
-        };
-        await setDoc(libRef, libPayload);
+        const existingLibrary = libraryItems[entry.targetKey];
+        if (existingLibrary?.favorite) {
+          await setDoc(doc(db, 'users', uid, 'library', entry.targetKey), {
+            itemKey: existingLibrary.itemKey,
+            mediaType: existingLibrary.mediaType,
+            tmdbId: existingLibrary.tmdbId,
+            title: existingLibrary.title,
+            inWatchlist: false,
+            favorite: true,
+            updatedAt: Date.now(),
+            ...(existingLibrary.showId !== undefined ? { showId: existingLibrary.showId } : {}),
+            ...(existingLibrary.seasonNumber !== undefined ? { seasonNumber: existingLibrary.seasonNumber } : {}),
+            ...(existingLibrary.episodeNumber !== undefined ? { episodeNumber: existingLibrary.episodeNumber } : {}),
+            ...(existingLibrary.subtitle ? { subtitle: existingLibrary.subtitle } : {}),
+            ...(existingLibrary.posterPath !== undefined ? { posterPath: existingLibrary.posterPath } : {}),
+            ...(existingLibrary.year ? { year: existingLibrary.year } : {}),
+          });
+        } else if (existingLibrary?.inWatchlist) {
+          await deleteDoc(doc(db, 'users', uid, 'library', entry.targetKey));
+        }
       }
       setSyncError('');
     } catch (error) {
@@ -317,16 +319,16 @@ export function LibraryProvider({
 
   const getLibraryItem = (itemKey: string) => libraryItems[itemKey];
   const isInWatchlist = (itemKey: string) => Boolean(libraryItems[itemKey]?.inWatchlist);
-  const isWatched = (itemKey: string) => Boolean(libraryItems[itemKey]?.watched);
+  const isFavorite = (itemKey: string) => Boolean(libraryItems[itemKey]?.favorite);
 
-  const updateLibraryFlags = async (item: LibraryItemInput, nextFlags: { inWatchlist: boolean; watched: boolean }) => {
+  const updateLibraryFlags = async (item: LibraryItemInput, nextFlags: { inWatchlist: boolean; favorite: boolean }) => {
     const uid = requireSignedInUid();
     if (!uid) return;
 
     const db = getFirebaseDb();
     const ref = doc(db, 'users', uid, 'library', item.itemKey);
     try {
-      if (!nextFlags.inWatchlist && !nextFlags.watched) {
+      if (!nextFlags.inWatchlist && !nextFlags.favorite) {
         await deleteDoc(ref);
       } else {
         const payload: LibraryEntry = {
@@ -335,7 +337,7 @@ export function LibraryProvider({
           tmdbId: Math.trunc(item.tmdbId),
           title: clampText(item.title || 'Untitled', 200),
           inWatchlist: nextFlags.inWatchlist,
-          watched: nextFlags.watched,
+          favorite: nextFlags.favorite,
           updatedAt: Date.now(),
           ...(typeof item.showId === 'number' && item.showId > 0 ? { showId: Math.trunc(item.showId) } : {}),
           ...(typeof item.seasonNumber === 'number' && item.seasonNumber >= 0
@@ -362,16 +364,15 @@ export function LibraryProvider({
     const current = libraryItems[item.itemKey];
     await updateLibraryFlags(item, {
       inWatchlist: !current?.inWatchlist,
-      watched: Boolean(current?.watched),
+      favorite: Boolean(current?.favorite),
     });
   };
 
-  const toggleWatched = async (item: LibraryItemInput) => {
+  const toggleFavorite = async (item: LibraryItemInput) => {
     const current = libraryItems[item.itemKey];
-    const watched = !current?.watched;
     await updateLibraryFlags(item, {
-      inWatchlist: watched ? false : Boolean(current?.inWatchlist),
-      watched,
+      inWatchlist: Boolean(current?.inWatchlist),
+      favorite: !current?.favorite,
     });
   };
 
@@ -426,9 +427,9 @@ export function LibraryProvider({
         deleteRating,
         getLibraryItem,
         isInWatchlist,
-        isWatched,
+        isFavorite,
         toggleWatchlist,
-        toggleWatched,
+        toggleFavorite,
         signInWithEmail,
         signUpWithEmail,
         resetPassword,
@@ -450,7 +451,7 @@ export function LibraryProvider({
             </View>
             <Text style={styles.modalTitle}>SIGN IN TO SAVE</Text>
             <Text style={styles.modalBody}>
-              Sign in or create an account on the Profile tab to save your ratings, watchlist, watched progress, and followed people.
+              Sign in or create an account on the Profile tab to save your ratings, watchlist, favorites, and followed people.
             </Text>
             <View style={styles.modalActions}>
               <Pressable

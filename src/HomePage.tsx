@@ -109,9 +109,7 @@ export default function HomePage({
     getRating,
     saveRating,
     isInWatchlist,
-    isWatched,
     toggleWatchlist,
-    toggleWatched,
   } = useLibrary();
 
   const [navStack, setNavStack] = useState<NavRoute[]>([]);
@@ -218,7 +216,7 @@ export default function HomePage({
   const excludedMediaKeys = useMemo(() => {
     const keys = new Set<string>();
     Object.values(libraryItems).forEach((entry) => {
-      if ((entry.watched || entry.inWatchlist) && (entry.mediaType === 'movie' || entry.mediaType === 'tv')) {
+      if (entry.inWatchlist && (entry.mediaType === 'movie' || entry.mediaType === 'tv')) {
         keys.add(`${entry.mediaType}-${entry.tmdbId}`);
       }
     });
@@ -385,7 +383,6 @@ export default function HomePage({
                 const genres = (item.genres ?? []).slice(0, 3);
                 const libraryKey = isShow ? showLibraryKey(item.id) : movieLibraryKey(item.id);
                 const inWatchlist = isInWatchlist(libraryKey);
-                const watched = isWatched(libraryKey);
                 const userRating = getRating(isShow ? showRatingKey(item.id) : movieRatingKey(item.id));
                 const libraryInput = {
                   itemKey: libraryKey,
@@ -442,25 +439,6 @@ export default function HomePage({
                         ) : null}
 
                         <View style={styles.heroActions}>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={watched ? 'Mark unwatched' : 'Mark watched'}
-                            onPress={(event) => {
-                              event.stopPropagation();
-                              void toggleWatched(libraryInput);
-                            }}
-                            style={[styles.actionBtn, watched && styles.actionBtnActive]}
-                          >
-                            <Ionicons
-                              name={watched ? 'checkmark-circle' : 'checkmark-circle-outline'}
-                              size={15}
-                              color={watched ? colors.accentInk : colors.text}
-                            />
-                            <Text style={[styles.actionBtnText, watched && styles.actionBtnTextActive]}>
-                              {watched ? 'Watched' : 'Watch'}
-                            </Text>
-                          </Pressable>
-
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel={inWatchlist ? 'Remove from watchlist' : 'Add to watchlist'}
@@ -613,7 +591,7 @@ export default function HomePage({
               <Text style={styles.tipTitle}>Personalize your feed</Text>
             </View>
             <Text style={styles.tipBody}>
-              Rate movies or shows you've watched, or follow actors and directors, to tailor these recommendations.
+              Rate movies or shows, or follow actors and directors, to tailor these recommendations.
             </Text>
             {onNavigateToSearch ? (
               <Pressable accessibilityRole="button" onPress={onNavigateToSearch} style={styles.secondaryButton}>

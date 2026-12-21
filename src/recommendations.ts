@@ -74,7 +74,7 @@ export function getTopRatedSeeds(ratings: Record<string, RatingEntry>): RatingEn
 
 /**
  * Builds Home hero items (Trending This Week) and personalized recommendation
- * shelves from the user's highest-rated titles, filtering out watched items.
+ * shelves from the user's highest-rated titles, filtering out rated and watchlisted items.
  */
 export async function buildHomeRecommendations(
   ratings: Record<string, RatingEntry>,
@@ -83,7 +83,7 @@ export async function buildHomeRecommendations(
 ): Promise<{ heroItems: Details[]; shelves: RecommendationShelf[]; hasPersonalizedSeeds: boolean }> {
   const excludedKeys = new Set<string>();
   Object.values(libraryItems).forEach((entry) => {
-    if ((entry.watched || entry.inWatchlist) && (entry.mediaType === 'movie' || entry.mediaType === 'tv')) {
+    if (entry.inWatchlist && (entry.mediaType === 'movie' || entry.mediaType === 'tv')) {
       excludedKeys.add(mediaKey(entry.mediaType, entry.tmdbId));
     }
   });

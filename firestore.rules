@@ -48,7 +48,7 @@ service cloud.firestore {
     //    Document ID: {itemKey} (e.g., "movie-550", "tv-1399", "episode-1399-s1-e1")
     //    Fields:
     //      - itemKey: string (required, 1..64 chars, must match {itemKey})
-    //      - mediaType: string (required, 'movie' | 'tv' | 'episode')
+    //      - mediaType: string (required, 'movie' | 'tv' | 'season' | 'episode')
     //      - tmdbId: int (required, > 0)
     //      - showId: int (optional, > 0)
     //      - seasonNumber: int (optional, >= 0; 0 = TMDB Specials)
@@ -58,7 +58,7 @@ service cloud.firestore {
     //      - posterPath: string | null (optional, max 200 chars)
     //      - year: string (optional, max 16 chars)
     //      - inWatchlist: bool (required)
-    //      - watched: bool (required)
+    //      - favorite: bool (optional, independent per movie/show/season/episode)
     //      - updatedAt: number (required, > 0)
     //
     // ===============================================================
@@ -108,7 +108,7 @@ service cloud.firestore {
     }
 
     function isValidMediaType(val) {
-      return val is string && val in ['movie', 'tv', 'episode'];
+      return val is string && val in ['movie', 'tv', 'season', 'episode'];
     }
 
     function isValidTraitValue(traits, key) {
@@ -184,11 +184,11 @@ service cloud.firestore {
       return hasOnlyAllowedFields([
                'itemKey', 'mediaType', 'tmdbId', 'showId', 'seasonNumber',
                'episodeNumber', 'title', 'subtitle', 'posterPath', 'year',
-               'inWatchlist', 'watched', 'updatedAt'
+               'inWatchlist', 'favorite', 'updatedAt'
              ]) &&
              hasRequiredFields([
                'itemKey', 'mediaType', 'tmdbId', 'title',
-               'inWatchlist', 'watched', 'updatedAt'
+               'inWatchlist', 'updatedAt'
              ]) &&
              isNonEmptyString(data.itemKey, 64) &&
              data.itemKey == itemKey &&
@@ -202,7 +202,7 @@ service cloud.firestore {
              isValidOptionalNullableString(data, 'posterPath', 200) &&
              isValidOptionalString(data, 'year', 16) &&
              data.inWatchlist is bool &&
-             data.watched is bool &&
+             (!('favorite' in data) || data.favorite is bool) &&
              isPositiveNumber(data.updatedAt);
     }
 

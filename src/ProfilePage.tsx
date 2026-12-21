@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -16,14 +17,15 @@ import DetailsPage, { type DetailRoute } from './DetailsPage';
 import ImportModal from './ImportModal';
 import RatingModal, { type RatingTarget } from './RatingModal';
 import { formatFirebaseAuthError } from './firebase';
-import { useLibrary, type LibraryEntry } from './library';
+import { showLibraryKey, useLibrary, type LibraryEntry } from './library';
 import { getTraitDefinitions, type RatingEntry, type TraitKey, type TraitScores } from './rating';
-import { imagePath } from './search';
+import { imagePath, loadDetails } from './search';
 import { colors, radius, spacing, typography } from './theme';
 
-type ProfileSection = 'Watchlist' | 'Watched' | 'Ratings' | 'Following';
+type ProfileSection = 'Watchlist' | 'Ratings' | 'Following' | 'Favorites';
+type FavoriteCard = { key: string; entry: LibraryEntry; category: 'movie' | 'tv' | 'season' | 'episode'; label: string; entriesToRemove: LibraryEntry[] };
 
-const sections: ProfileSection[] = ['Watchlist', 'Watched', 'Ratings', 'Following'];
+const sections: ProfileSection[] = ['Watchlist', 'Ratings', 'Following', 'Favorites'];
 
 function AuthScreen() {
   const { firebaseReady, signInWithEmail, signUpWithEmail, resetPassword } = useLibrary();
@@ -99,7 +101,7 @@ function AuthScreen() {
         <Text style={styles.authKicker}>R8IT · ACCOUNT</Text>
         <Text style={styles.authTitle}>{mode === 'signin' ? 'WELCOME BACK' : 'CREATE ACCOUNT'}</Text>
         <Text style={styles.authSubtitle}>
-          Sign in to sync your ratings, watchlist, watched progress, and followed people across sessions.
+          Sign in to sync your ratings, watchlist, favorites, and followed people across sessions.
         </Text>
 
         <View style={styles.modeSwitch}>
@@ -278,7 +280,7 @@ export default function ProfilePage() {
     libraryItems,
     toggleFollowPerson,
     toggleWatchlist,
-    toggleWatched,
+    toggleFavorite,
     saveRating,
     deleteRating,
     signOutUser,
@@ -289,12 +291,36 @@ export default function ProfilePage() {
   const [editingRating, setEditingRating] = useState<RatingEntry | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [ratingSort, setRatingSort] = useState<'score' | 'recent' | 'enjoyment' | 'story' | 'visuals' | 'audio' | 'pacing' | 'funny'>('score');
-  const [ratingFilter, setRatingFilter] = useState<'titles' | 'movie' | 'tv' | 'all'>('titles');
-  const [watchedFilter, setWatchedFilter] = useState<'titles' | 'movie' | 'tv' | 'all'>('titles');
+  const [ratingFilter, setRatingFilter] = useState<'titles' | 'movie' | 'tv' | 'season' | 'episode' | 'all'>('titles');
+  const [favoriteFilter, setFavoriteFilter] = useState<'all' | 'movie' | 'tv' | 'season' | 'episode'>('all');
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [showFilterMenu, setShowFilterMenu] = useState(false);
-  const [showWatchedFilterMenu, setShowWatchedFilterMenu] = useState(false);
+  const [showFavoriteFilterMenu, setShowFavoriteFilterMenu] = useState(false);
   const [detailStack, setDetailStack] = useState<DetailRoute[]>([]);
+  const [favoriteShowPosters, setFavoriteShowPosters] = useState<Record<number, string | null>>({});
+
+  useEffect(() => {
+    if (detailStack.length === 0) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setDetailStack((stack) => stack.slice(0, -1));
+      return true;
+    });
+    return () => subscription.remove();
+  }, [detailStack.length]);
+
+  useEffect(() => {
+    let active = true;
+    const showIds = Array.from(new Set([
+      ...Object.values(libraryItems).filter((entry) => entry.favorite && entry.mediaType === 'episode' && typeof entry.showId === 'number').map((entry) => entry.showId as number),
+      ...Object.values(ratings).filter((entry) => entry.mediaType === 'episode' && typeof entry.showId === 'number').map((entry) => entry.showId as number),
+    ])).filter((id) => favoriteShowPosters[id] === undefined);
+    if (showIds.length === 0) return;
+    Promise.all(showIds.map(async (id) => {
+      try { const details = await loadDetails({ id, media_type: 'tv' }); return [id, details.poster_path ?? null] as const; }
+      catch { return [id, null] as const; }
+    })).then((entries) => { if (active) setFavoriteShowPosters((previous) => ({ ...previous, ...Object.fromEntries(entries) })); });
+    return () => { active = false; };
+  }, [libraryItems, ratings, favoriteShowPosters]);
 
   const pushItemRoute = (mediaType: 'movie' | 'tv' | 'person', id: number, name: string, posterPath?: string | null) => {
     const kind = mediaType === 'tv' ? 'show' : mediaType;
@@ -328,14 +354,89 @@ export default function ProfilePage() {
     .filter((entry) => entry.inWatchlist)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
-  const watchedItems = Object.values(libraryItems)
-    .filter((entry) => entry.watched)
-    .filter((entry) => {
-      if (watchedFilter === 'all') return true;
-      if (watchedFilter === 'titles') return entry.mediaType === 'movie' || entry.mediaType === 'tv';
-      return entry.mediaType === watchedFilter;
-    })
+  const favoriteItems = Object.values(libraryItems)
+    .filter((entry) => entry.favorite)
     .sort((a, b) => b.updatedAt - a.updatedAt);
+
+  const favoriteEpisodeGroups = new Map<number, LibraryEntry[]>();
+  favoriteItems.forEach((entry) => {
+    if (entry.mediaType !== 'episode' || !entry.showId) return;
+    const group = favoriteEpisodeGroups.get(entry.showId) ?? [];
+    group.push(entry);
+    favoriteEpisodeGroups.set(entry.showId, group);
+  });
+
+  const favoriteCards: FavoriteCard[] = (() => {
+    const cards: FavoriteCard[] = favoriteItems
+      .filter((entry) => entry.mediaType === 'movie' || entry.mediaType === 'season')
+      .map((entry) => ({
+        key: entry.itemKey,
+        entry,
+        category: entry.mediaType as 'movie' | 'season',
+        label: entry.mediaType === 'season' ? `SEASON ${entry.seasonNumber ?? ''}`.trim() : 'MOVIE',
+        entriesToRemove: [entry],
+      }));
+    const showIds = new Set<number>([
+      ...favoriteItems.filter((entry) => entry.mediaType === 'tv').map((entry) => entry.tmdbId),
+      ...favoriteEpisodeGroups.keys(),
+    ]);
+    showIds.forEach((showId) => {
+      const showFavorite = favoriteItems.find((entry) => entry.mediaType === 'tv' && entry.tmdbId === showId);
+      const episodes = favoriteEpisodeGroups.get(showId) ?? [];
+      if (favoriteFilter === 'episode' && episodes.length === 0) return;
+      const sample = showFavorite ?? episodes[0];
+      if (!sample) return;
+      const ratedShow = Object.values(ratings).find((entry) => entry.mediaType === 'tv' && entry.tmdbId === showId);
+      const entry: LibraryEntry = {
+        itemKey: showFavorite?.itemKey ?? `favorite-tv-${showId}`,
+        mediaType: 'tv',
+        tmdbId: showId,
+        title: showFavorite?.title ?? sample.subtitle?.split(' · ')[0] ?? sample.title,
+        posterPath: showFavorite?.posterPath ?? libraryItems[showLibraryKey(showId)]?.posterPath ?? ratedShow?.posterPath ?? favoriteShowPosters[showId] ?? sample.posterPath,
+        inWatchlist: false,
+        favorite: true,
+        updatedAt: Math.max(showFavorite?.updatedAt ?? 0, ...episodes.map((episode) => episode.updatedAt)),
+      };
+      cards.push({
+        key: `favorite-show-${showId}`,
+        entry,
+        category: favoriteFilter === 'episode' ? 'episode' : 'tv',
+        label: episodes.length > 0 ? `${favoriteFilter === 'episode' ? 'EPISODES' : 'SHOW'} · ${episodes.length}` : 'SHOW',
+        entriesToRemove: [...(showFavorite ? [showFavorite] : []), ...episodes],
+      });
+    });
+    return cards.filter((card) => favoriteFilter === 'all' || card.category === favoriteFilter);
+  })();
+
+  const openFavorite = (item: LibraryEntry) => {
+    if (item.mediaType === 'movie') {
+      pushItemRoute('movie', item.tmdbId, item.title, item.posterPath);
+    } else if (item.mediaType === 'tv') {
+      pushItemRoute('tv', item.tmdbId, item.title, item.posterPath);
+    } else if (item.mediaType === 'season' && item.showId && typeof item.seasonNumber === 'number') {
+      setDetailStack((prev) => [...prev, {
+        kind: 'season',
+        showId: item.showId!,
+        showTitle: item.title,
+        season: {
+          id: item.tmdbId,
+          season_number: item.seasonNumber!,
+          name: item.subtitle ?? `Season ${item.seasonNumber}`,
+          poster_path: item.posterPath,
+          episode_count: 1,
+        },
+      }]);
+    } else if (item.mediaType === 'episode' && item.showId && typeof item.seasonNumber === 'number' && typeof item.episodeNumber === 'number') {
+      const showTitle = item.subtitle?.split(' · ')[0] ?? item.title;
+      setDetailStack((prev) => [...prev, {
+        kind: 'episode',
+        showId: item.showId!,
+        showTitle,
+        seasonNumber: item.seasonNumber!,
+        episode: { id: item.tmdbId, name: item.title, episode_number: item.episodeNumber!, season_number: item.seasonNumber, still_path: item.posterPath },
+      }]);
+    }
+  };
 
   const sortLabels: Record<typeof ratingSort, string> = {
     score: 'Overall',
@@ -352,7 +453,9 @@ export default function ProfilePage() {
     titles: 'Movies & Shows',
     movie: 'Movies',
     tv: 'Shows',
-    all: 'All (incl. Eps)',
+    season: 'Seasons',
+    episode: 'Episodes',
+    all: 'All Types',
   };
 
   // Group episode ratings under their parent TV show so rated shows always appear
@@ -360,9 +463,6 @@ export default function ProfilePage() {
   const groupedShowRatings: RatingEntry[] = [];
   const episodeGroups = new Map<number, RatingEntry[]>();
   const rawRatings = Object.values(ratings);
-  const explicitShowIds = new Set(
-    rawRatings.filter((e) => e.mediaType === 'tv' && typeof e.tmdbId === 'number').map((e) => e.tmdbId as number),
-  );
 
   rawRatings.forEach((entry) => {
     if (entry.mediaType === 'episode' && typeof entry.showId === 'number' && entry.showId > 0) {
@@ -373,7 +473,6 @@ export default function ProfilePage() {
   });
 
   episodeGroups.forEach((episodes, showId) => {
-    if (explicitShowIds.has(showId)) return;
     const avgScore = Math.round((episodes.reduce((sum, e) => sum + e.score, 0) / episodes.length) * 10) / 10;
     const traitKeys: TraitKey[] = ['enjoyment', 'funny', 'story', 'visuals', 'audio', 'pacing'];
     const avgTraits: TraitScores = {};
@@ -384,27 +483,38 @@ export default function ProfilePage() {
       }
     });
     const latest = episodes.reduce((a, b) => (a.updatedAt >= b.updatedAt ? a : b));
+    const explicitShow = rawRatings.find((entry) => entry.mediaType === 'tv' && entry.tmdbId === showId);
     groupedShowRatings.push({
-      targetKey: `tv-${showId}`,
-      title: latest.title,
+      ...(explicitShow ?? {} as RatingEntry),
+      targetKey: explicitShow?.targetKey ?? `tv-${showId}`,
+      title: explicitShow?.title ?? latest.title,
       subtitle: `${episodes.length} episode${episodes.length === 1 ? '' : 's'} rated`,
       mediaType: 'tv',
       tmdbId: showId,
       showId,
-      posterPath: latest.posterPath ?? null,
-      isComedy: latest.isComedy,
-      traits: avgTraits,
-      score: avgScore,
-      updatedAt: latest.updatedAt,
+      posterPath: explicitShow?.posterPath ?? favoriteShowPosters[showId] ?? latest.posterPath ?? null,
+      isComedy: explicitShow?.isComedy ?? latest.isComedy,
+      traits: explicitShow?.traits ?? avgTraits,
+      score: explicitShow?.score ?? avgScore,
+      updatedAt: Math.max(explicitShow?.updatedAt ?? 0, latest.updatedAt),
     });
   });
 
-  const combinedRatings = [...rawRatings, ...groupedShowRatings];
+  const episodeShowIds = new Set(episodeGroups.keys());
+  const showRatings = [
+    ...groupedShowRatings,
+    ...rawRatings.filter((entry) => entry.mediaType === 'tv' && entry.tmdbId && !episodeShowIds.has(entry.tmdbId)),
+  ];
+  const movieRatings = rawRatings.filter((entry) => entry.mediaType === 'movie');
+  const seasonRatings = rawRatings.filter((entry) => entry.mediaType === 'season');
+  const episodeGroupRatings = groupedShowRatings;
+  const combinedRatings = [...movieRatings, ...showRatings, ...seasonRatings];
 
   const ratingEntries = combinedRatings
     .filter((entry) => {
-      if (ratingFilter === 'all') return true;
       if (ratingFilter === 'titles') return entry.mediaType === 'movie' || entry.mediaType === 'tv';
+      if (ratingFilter === 'all') return true;
+      if (ratingFilter === 'episode') return episodeGroupRatings.some((group) => group.targetKey === entry.targetKey);
       return entry.mediaType === ratingFilter;
     })
     .sort((a, b) => {
@@ -489,10 +599,6 @@ export default function ProfilePage() {
           <Text style={styles.statLabel}>WATCHLIST</Text>
         </View>
         <View style={styles.statCard}>
-          <Text style={styles.statNumber}>{watchedItems.length}</Text>
-          <Text style={styles.statLabel}>WATCHED</Text>
-        </View>
-        <View style={styles.statCard}>
           <Text style={styles.statNumber}>{ratingEntries.length}</Text>
           <Text style={styles.statLabel}>RATED</Text>
         </View>
@@ -543,8 +649,8 @@ export default function ProfilePage() {
                       accessibilityRole="button"
                       accessibilityLabel={item.title}
                       onPress={() => {
-                        const mediaType = item.mediaType === 'episode' ? 'tv' : item.mediaType;
-                        const targetId = item.mediaType === 'episode' ? (item.showId ?? item.tmdbId) : item.tmdbId;
+                        const mediaType = item.mediaType === 'movie' ? 'movie' : 'tv';
+                        const targetId = item.mediaType === 'movie' || item.mediaType === 'tv' ? item.tmdbId : (item.showId ?? item.tmdbId);
                         pushItemRoute(mediaType, targetId, item.title, item.posterPath);
                       }}
                       style={({ pressed }) => [styles.gridPoster, pressed && styles.pressed]}
@@ -570,77 +676,6 @@ export default function ProfilePage() {
               })}
             </View>
           )
-        ) : null}
-
-        {section === 'Watched' ? (
-          <>
-            <View style={styles.controlsRow}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setShowWatchedFilterMenu((v) => !v)}
-                style={[styles.controlBtn, showWatchedFilterMenu && styles.controlBtnActive]}
-              >
-                <Ionicons name="filter-outline" size={14} color={colors.accent} />
-                <Text style={styles.controlBtnText}>Filter: {filterLabels[watchedFilter]}</Text>
-              </Pressable>
-            </View>
-
-            {showWatchedFilterMenu ? (
-              <View style={styles.menuWrap}>
-                {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((key) => (
-                  <Pressable
-                    key={key}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      setWatchedFilter(key);
-                      setShowWatchedFilterMenu(false);
-                    }}
-                    style={[styles.menuChip, watchedFilter === key && styles.menuChipActive]}
-                  >
-                    <Text style={[styles.menuChipText, watchedFilter === key && styles.menuChipTextActive]}>
-                      {filterLabels[key]}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
-
-            {watchedItems.length === 0 ? (
-              <EmptySection
-                icon="checkmark-circle-outline"
-                title="Nothing watched yet"
-                body="Rate movies, shows, or episodes to automatically mark them watched."
-              />
-            ) : (
-              <View style={styles.posterGrid}>
-                {watchedItems.map((item) => {
-                  const uri = imagePath(item.posterPath, 'w185');
-                  return (
-                    <View key={item.itemKey} style={styles.gridCell}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={item.title}
-                        onPress={() => {
-                          const mediaType = item.mediaType === 'episode' ? 'tv' : item.mediaType;
-                          const targetId = item.mediaType === 'episode' ? (item.showId ?? item.tmdbId) : item.tmdbId;
-                          pushItemRoute(mediaType, targetId, item.title, item.posterPath);
-                        }}
-                        style={({ pressed }) => [styles.gridPoster, pressed && styles.pressed]}
-                      >
-                        {uri ? (
-                          <Image source={{ uri }} resizeMode="cover" style={styles.fillImage} />
-                        ) : (
-                          <View style={styles.gridPlaceholder}>
-                            <Ionicons name="film-outline" size={20} color={colors.muted} />
-                          </View>
-                        )}
-                      </Pressable>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-          </>
         ) : null}
 
         {section === 'Ratings' ? (
@@ -726,6 +761,16 @@ export default function ProfilePage() {
                   const traitText =
                     typeof traitRaw === 'number' ? (traitRaw * 10).toFixed(1).replace(/\.0$/, '') : null;
                   const displayScore = traitText ? `${overallText}(${traitText})` : overallText;
+                  const episodeCount = entry.subtitle?.match(/(\d+) episodes? rated/i)?.[1];
+                  const typeLabel = entry.mediaType === 'movie'
+                    ? 'MOVIE'
+                    : entry.mediaType === 'season'
+                      ? `SEASON ${entry.seasonNumber ?? ''}`.trim()
+                      : entry.mediaType === 'episode'
+                        ? `EP ${entry.episodeNumber ?? ''}`.trim()
+                        : episodeCount
+                          ? `SHOW · ${episodeCount} EPS`
+                          : 'SHOW';
                   return (
                     <View key={entry.targetKey} style={styles.gridCell}>
                       <Pressable
@@ -752,6 +797,7 @@ export default function ProfilePage() {
                         <View style={styles.gridScoreBadge}>
                           <Text style={styles.gridScoreText}>{displayScore}</Text>
                         </View>
+                        <View style={styles.typeBadge}><Text style={styles.typeBadgeText}>{typeLabel}</Text></View>
                       </Pressable>
                     </View>
                   );
@@ -800,6 +846,46 @@ export default function ProfilePage() {
                 );
               })}
             </View>
+          )
+        ) : null}
+
+        {section === 'Favorites' ? (
+          favoriteCards.length === 0 ? (
+            <EmptySection icon="heart-outline" title="No favorites yet" body="Favorite a movie, show, season, or episode from its detail screen." />
+          ) : (
+            <>
+              <View style={styles.controlsRow}>
+                <Pressable accessibilityRole="button" onPress={() => setShowFavoriteFilterMenu((value) => !value)} style={[styles.controlBtn, showFavoriteFilterMenu && styles.controlBtnActive]}>
+                  <Ionicons name="filter-outline" size={14} color={colors.accent} />
+                  <Text style={styles.controlBtnText}>Filter: {favoriteFilter === 'all' ? 'All Types' : favoriteFilter === 'tv' ? 'Shows' : `${favoriteFilter[0].toUpperCase()}${favoriteFilter.slice(1)}s`}</Text>
+                </Pressable>
+              </View>
+              {showFavoriteFilterMenu ? (
+                <View style={styles.menuWrap}>
+                  {(['all', 'movie', 'tv', 'season', 'episode'] as const).map((filter) => {
+                    const label = filter === 'all' ? 'All Types' : filter === 'tv' ? 'Shows' : `${filter[0].toUpperCase()}${filter.slice(1)}s`;
+                    return <Pressable key={filter} accessibilityRole="button" onPress={() => { setFavoriteFilter(filter); setShowFavoriteFilterMenu(false); }} style={[styles.menuChip, favoriteFilter === filter && styles.menuChipActive]}><Text style={[styles.menuChipText, favoriteFilter === filter && styles.menuChipTextActive]}>{label}</Text></Pressable>;
+                  })}
+                </View>
+              ) : null}
+              <View style={styles.posterGrid}>
+              {favoriteCards.map((card) => {
+                const item = card.entry;
+                const uri = imagePath(item.posterPath, 'w185');
+                return (
+                  <View key={card.key} style={styles.gridCell}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} onPress={() => openFavorite(item)} style={({ pressed }) => [styles.gridPoster, pressed && styles.pressed]}>
+                      {uri ? <Image source={{ uri }} resizeMode="cover" style={styles.fillImage} /> : <View style={styles.gridPlaceholder}><Ionicons name="heart-outline" size={20} color={colors.muted} /></View>}
+                      <View style={styles.typeBadge}><Text style={styles.typeBadgeText}>{card.label}</Text></View>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${item.title} from favorites`} onPress={() => card.entriesToRemove.forEach((favorite) => void toggleFavorite(favorite))} style={styles.bookmarkOverlay}>
+                      <Ionicons name="heart" size={12} color={colors.accent} />
+                    </Pressable>
+                  </View>
+                );
+              })}
+              </View>
+            </>
           )
         ) : null}
       </ScrollView>
@@ -1130,6 +1216,8 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: 'rgba(6,14,26,0.88)',
   },
+  typeBadge: { position: 'absolute', left: 4, bottom: 4, paddingHorizontal: 5, paddingVertical: 3, borderRadius: 5, backgroundColor: 'rgba(6,14,26,0.9)' },
+  typeBadgeText: { color: colors.secondaryText, fontFamily: typography.labelFamily, fontSize: 7, letterSpacing: 0.3 },
   gridScoreText: {
     color: colors.accent,
     fontFamily: typography.boldFamily,

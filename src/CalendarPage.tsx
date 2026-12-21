@@ -69,7 +69,7 @@ export default function CalendarPage({
   const librarySignature = useMemo(
     () =>
       Object.values(libraryItems)
-        .map((entry) => `${entry.itemKey}:${entry.inWatchlist}:${entry.watched}`)
+        .map((entry) => `${entry.itemKey}:${entry.inWatchlist}`)
         .sort()
         .join('|'),
     [libraryItems],

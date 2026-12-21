@@ -49,7 +49,7 @@ export async function loadCalendarData(
   const watchlistMovieIds = new Set<number>();
 
   Object.values(libraryItems).forEach((entry) => {
-    if (entry.mediaType === 'tv' && (entry.inWatchlist || entry.watched)) {
+    if (entry.mediaType === 'tv' && entry.inWatchlist) {
       showIds.add(entry.tmdbId);
     } else if (entry.mediaType === 'episode' && typeof entry.showId === 'number' && entry.showId > 0) {
       showIds.add(entry.showId);
