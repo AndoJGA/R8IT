@@ -443,16 +443,20 @@ export default function HomePage({
             <Text numberOfLines={1} ellipsizeMode="tail" style={styles.sectionTitle}>
               Watchlist
             </Text>
-            <ScrollView {...horizontalTouchProps} contentContainerStyle={styles.shelfRow}>
-              {watchlistItems.map((item) => (
-                <PosterCard
-                  key={`watchlist-${item.media_type}-${item.id}`}
-                  item={item}
-                  onPress={pushItemDetails}
-                  style={styles.shelfCard}
-                />
-              ))}
-            </ScrollView>
+            <FlatList
+              horizontal
+              data={watchlistItems}
+              keyExtractor={(item) => `watchlist-${item.media_type}-${item.id}`}
+              renderItem={({ item }) => (
+                <PosterCard item={item} onPress={pushItemDetails} style={styles.shelfCard} />
+              )}
+              contentContainerStyle={styles.shelfRow}
+              initialNumToRender={5}
+              maxToRenderPerBatch={5}
+              windowSize={5}
+              removeClippedSubviews
+              {...horizontalTouchProps}
+            />
           </View>
         ) : null}
 
@@ -498,16 +502,20 @@ export default function HomePage({
                 <Text numberOfLines={1} ellipsizeMode="tail" style={styles.sectionTitle}>
                   {shelf.title}
                 </Text>
-                <ScrollView {...horizontalTouchProps} contentContainerStyle={styles.shelfRow}>
-                  {shelf.items.map((item) => (
-                    <PosterCard
-                      key={`${shelf.id}-${item.media_type}-${item.id}`}
-                      item={item}
-                      onPress={pushItemDetails}
-                      style={styles.shelfCard}
-                    />
-                  ))}
-                </ScrollView>
+                <FlatList
+                  horizontal
+                  data={shelf.items}
+                  keyExtractor={(item) => `${shelf.id}-${item.media_type}-${item.id}`}
+                  renderItem={({ item }) => (
+                    <PosterCard item={item} onPress={pushItemDetails} style={styles.shelfCard} />
+                  )}
+                  contentContainerStyle={styles.shelfRow}
+                  initialNumToRender={5}
+                  maxToRenderPerBatch={5}
+                  windowSize={5}
+                  removeClippedSubviews
+                  {...horizontalTouchProps}
+                />
               </View>
             ))
           : null}

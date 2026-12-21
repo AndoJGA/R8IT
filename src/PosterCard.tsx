@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, typography } from './theme';
@@ -13,7 +13,7 @@ type PosterCardProps = {
   style?: StyleProp<ViewStyle>;
 };
 
-export default function PosterCard({
+function PosterCard({
   item,
   onPress,
   onImageReady,
@@ -78,6 +78,8 @@ export default function PosterCard({
     </Pressable>
   );
 }
+
+export default memo(PosterCard);
 
 const styles = StyleSheet.create({
   card: { width: '31%' },

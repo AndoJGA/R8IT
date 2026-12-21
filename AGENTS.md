@@ -48,3 +48,48 @@
 
 ## Next steps
 - Deploy `firestore.rules` (and configure `firebase.json` / `.firebaserc` if using Firebase CLI) to the target Firebase project and verify Email/Password authentication so Firestore reads and writes succeed without `"Missing or insufficient permissions."` errors.
+
+## Development Roadmap
+
+### Phase 1: Google Sheets Data Integration
+- Import existing personal ratings, trait categories, watched status, and watchlist data from Google Sheets (tab-separated episode blocks grouped by season, matching `0–10` traits: `Enjoyment(20%)`, `Story(40%)`, `Visuals(15%)`, `Audio(15%)`, `Pacing(10%)`, plus the Comedy variant where applicable).
+- Map spreadsheet rows accurately to Firestore models under `users/{uid}/ratings/{targetKey}` and `users/{uid}/library/{itemKey}`, preserving individual trait scores and computing weighted `0–100` scores.
+- Avoid duplicate entries by using deterministic document keys and support safe re-imports/updates without overwriting existing data incorrectly.
+- Add an anime season/episode mapping layer to resolve TMDB mismatches (e.g., Attack on Titan finale episodes listed as Specials/Season 0 instead of `S4 E29–E30`, and Jujutsu Kaisen seasons merged into 1 season instead of 3).
+- Ensure the import process is reliable and does not compromise existing application data.
+
+### Phase 2: Performance, Optimization & Offline Syncing
+- **Scrolling performance:** Fix progressive slowdown after ~2 minutes of scrolling by addressing memory leaks, excessive image loading, unnecessary re-renders, and inefficient list rendering (list virtualization, lazy loading, image recycling).
+- **Explore & Search optimization:** Add efficient caching to avoid re-downloading content and images, use appropriately sized lightweight images, avoid loading unnecessary content, and prevent accumulated search results from degrading performance.
+- **App size reduction:** Reduce app size (~79 MB vs. IMDb ~36 MB) by removing unused old fonts, unused color tokens, unnecessary dependencies/libraries, and unoptimized bundled assets without sacrificing functionality.
+- **Offline support & syncing:** Cache TMDB data and personal library/ratings locally (`AsyncStorage`), queue offline mutations (ratings, watchlist, favorites, follows), and sync automatically to Firestore when back online using `updatedAt` timestamps for conflict resolution.
+
+### Phase 3: Rating System & Core Functionality
+- **Rating interface (`RatingModal`):** Display rating categories and their input boxes horizontally instead of vertically; fix keyboard behavior so it does not cover input fields; ensure the device back button closes the keyboard or rating modal appropriately; reject ratings below `0` or above `10` with validation instead of silently clamping.
+- **Rating calculations:** Automatically roll up episode ratings to update season and TV show overall ratings without double-counting, keeping manual and calculated ratings consistent. Align `isComedyGenre` so Comedy anywhere in the genre list triggers the comedy formula.
+- **Watched status link:** Automatically mark movies, TV shows, and episodes as watched when rated. Remove the separate Watched button (unrated = unwatched).
+- **Display personal ratings:** Show the user's personal rating beside the TMDB rating on movie and episode details with distinct font and color. Display poster ratings on a `100`-point scale (e.g., `85/100` instead of `8.5/10`).
+- **Schema updates:** Update `firestore.rules` and TypeScript models to support season-level entries and any new rating/library metadata fields.
+
+### Phase 4: Personal Page & Collections
+- **Standardize collection layouts:** Apply a uniform 4-posters-per-row grid with no titles/descriptions underneath to Watchlist, Watched, Ratings, and Following. Every poster is clickable to open its details page, with consistent spacing and dimensions.
+- **Watchlist improvements:** Display a bookmark button on top of each poster, automatically remove titles from Watchlist when rated, and keep bookmark state consistent across the app.
+- **Ratings sorting & filtering:** Add separate Sort and Filter buttons to Ratings. Support sorting by overall score and individual categories (Enjoyment, Story, etc.). Default to movies and TV shows instead of individual episodes; keep season and episode ratings accessible through their TV show details pages.
+
+### Phase 5: Content Discovery & Home Page
+- **Progressive initial loading:** Load Trending content first on app launch, then load remaining sections progressively in the background without repeated loading interruptions.
+- **Following feed:** Showcase only actual movies and TV shows that followed people worked on (exclude late-night, award shows, music productions). Display up to 20 randomly selected eligible titles combined, kept stable across refreshes, and only replacing titles when needed to maintain the selection.
+- **Similar content recommendations:** Recommend both movies and TV shows sourced from titles rated `4/10` (`40/100`) or higher. Display exactly 3 rows × 3 recommendations (9 total), randomized for relevance with no duplicates across rows.
+- **Continue Rating:** Store incomplete rating drafts locally (`AsyncStorage`) so season/episode/title details load when resuming. Display them in a dedicated Continue Rating section on the Home Page and remove each item once its rating is completed.
+- **Trending posters:** Prefer textless posters whenever available, displaying the content logo, title, and image separately with a consistent visual structure.
+
+### Phase 6: Seasons, Episodes & Favorites
+- **Episode list redesign:** On the Seasons page, display each episode card with a portrait-oriented image on the left and episode number, title, runtime, and user rating stacked vertically on the right. Make the entire card clickable to open episode details.
+- **Favorites system:** Add a dedicated Favorite button for movies, TV shows, seasons, and episodes. Allow favoriting seasons and episodes independently of their parent TV shows, keeping favorite state consistent everywhere the content appears.
+
+### Phase 7: Content Filtering
+- Consistently exclude late-night television shows, music productions, MTV/award shows, and other irrelevant non-movie/non-TV-show productions across Trending, Following, Recommendations, Explore, and Search.
+
+### Phase 8: Visual Consistency & Final Polish
+- **Border-radius standardization:** Restrict all corner-radius values across the entire app (cards, buttons, posters, images, inputs, profile elements, and `src/theme.ts`) to only: `3px`, `5px`, `7px`, `9px`, and `11px`.
+- **People section:** Change profile images on details pages from circular containers to rounded-square shapes following the standardized border-radius system.

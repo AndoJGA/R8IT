@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import ImportModal from './ImportModal';
 import RatingModal, { type RatingTarget } from './RatingModal';
 import { formatFirebaseAuthError } from './firebase';
 import { useLibrary, type LibraryEntry } from './library';
@@ -285,6 +286,7 @@ export default function ProfilePage() {
   const [section, setSection] = useState<ProfileSection>('Watchlist');
   const [signingOut, setSigningOut] = useState(false);
   const [editingRating, setEditingRating] = useState<RatingEntry | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   if (authLoading) {
     return (
@@ -349,6 +351,14 @@ export default function ProfilePage() {
             </Text>
           ) : null}
         </View>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setImportOpen(true)}
+          style={({ pressed }) => [styles.signOutBtn, pressed && styles.pressed]}
+        >
+          <Ionicons name="cloud-upload-outline" size={16} color={colors.accent} />
+          <Text style={styles.signOutText}>Import</Text>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           disabled={signingOut}
@@ -559,6 +569,8 @@ export default function ProfilePage() {
           )
         ) : null}
       </ScrollView>
+
+      <ImportModal visible={importOpen} onClose={() => setImportOpen(false)} />
 
       <RatingModal
         target={editingTarget}

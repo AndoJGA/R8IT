@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -156,14 +157,22 @@ export function GenreBrowsePage({
       ) : null}
 
       {!loading && !error && visibleItems.length > 0 ? (
-        <ScrollView contentContainerStyle={styles.genreResults} showsVerticalScrollIndicator={false}>
-          <View style={styles.grid}>
-            {visibleItems.map((item) => (
-              <PosterCard key={`${item.media_type}-${item.id}`} item={item} onPress={onSelectItem} />
-            ))}
-          </View>
-          <Text style={styles.attribution}>This product uses the TMDB API but is not endorsed or certified by TMDB.</Text>
-        </ScrollView>
+        <FlatList
+          data={visibleItems}
+          numColumns={3}
+          keyExtractor={(item) => `${item.media_type}-${item.id}`}
+          renderItem={({ item }) => <PosterCard item={item} onPress={onSelectItem} />}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={styles.genreResults}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={9}
+          windowSize={5}
+          removeClippedSubviews
+          ListFooterComponent={
+            <Text style={styles.attribution}>This product uses the TMDB API but is not endorsed or certified by TMDB.</Text>
+          }
+        />
       ) : null}
     </View>
   );
@@ -359,38 +368,51 @@ export default function SearchPage({
         </View>
       ) : null}
 
-      <ScrollView style={styles.resultsScroll} contentContainerStyle={styles.resultsContent} showsVerticalScrollIndicator={false}>
-        {isSearching && loading ? <ActivityIndicator size="large" color={colors.accent} style={styles.loader} /> : null}
-        {isSearching && !loading && error ? (
-          <View style={styles.notice}>
-            <Ionicons name="cloud-offline-outline" size={28} color={colors.accent} />
-            <Text style={styles.noticeTitle}>Can’t load titles</Text>
-            <Text style={styles.noticeBody}>{error}</Text>
-          </View>
-        ) : null}
-        {isSearching && !loading && !error && visibleItems.length === 0 ? (
-          <View style={styles.notice}>
-            <Ionicons name="search-outline" size={28} color={colors.accent} />
-            <Text style={styles.noticeTitle}>No matches found</Text>
-            <Text style={styles.noticeBody}>Try a different title or choose another category.</Text>
-          </View>
-        ) : null}
-        {!isSearching ? (
-          <View style={styles.notice}>
-            <Ionicons name="search-outline" size={28} color={colors.accent} />
-            <Text style={styles.noticeTitle}>Search to get started</Text>
-            <Text style={styles.noticeBody}>Find movies, shows, actors, and directors, or browse by genre above.</Text>
-          </View>
-        ) : null}
-        {isSearching && !loading && !error && visibleItems.length > 0 ? (
-          <View style={styles.grid}>
-            {visibleItems.map((item) => (
-              <PosterCard key={`${item.media_type}-${item.id}`} item={item} onPress={pushItemDetails} />
-            ))}
-          </View>
-        ) : null}
-        <Text style={styles.attribution}>This product uses the TMDB API but is not endorsed or certified by TMDB.</Text>
-      </ScrollView>
+      {isSearching && !loading && !error && visibleItems.length > 0 ? (
+        <FlatList
+          style={styles.resultsScroll}
+          data={visibleItems}
+          numColumns={3}
+          keyExtractor={(item) => `${item.media_type}-${item.id}`}
+          renderItem={({ item }) => <PosterCard item={item} onPress={pushItemDetails} />}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={styles.resultsContent}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={9}
+          windowSize={5}
+          removeClippedSubviews
+          ListFooterComponent={
+            <Text style={styles.attribution}>This product uses the TMDB API but is not endorsed or certified by TMDB.</Text>
+          }
+        />
+      ) : (
+        <ScrollView style={styles.resultsScroll} contentContainerStyle={styles.resultsContent} showsVerticalScrollIndicator={false}>
+          {isSearching && loading ? <ActivityIndicator size="large" color={colors.accent} style={styles.loader} /> : null}
+          {isSearching && !loading && error ? (
+            <View style={styles.notice}>
+              <Ionicons name="cloud-offline-outline" size={28} color={colors.accent} />
+              <Text style={styles.noticeTitle}>Can’t load titles</Text>
+              <Text style={styles.noticeBody}>{error}</Text>
+            </View>
+          ) : null}
+          {isSearching && !loading && !error && visibleItems.length === 0 ? (
+            <View style={styles.notice}>
+              <Ionicons name="search-outline" size={28} color={colors.accent} />
+              <Text style={styles.noticeTitle}>No matches found</Text>
+              <Text style={styles.noticeBody}>Try a different title or choose another category.</Text>
+            </View>
+          ) : null}
+          {!isSearching ? (
+            <View style={styles.notice}>
+              <Ionicons name="search-outline" size={28} color={colors.accent} />
+              <Text style={styles.noticeTitle}>Search to get started</Text>
+              <Text style={styles.noticeBody}>Find movies, shows, actors, and directors, or browse by genre above.</Text>
+            </View>
+          ) : null}
+          <Text style={styles.attribution}>This product uses the TMDB API but is not endorsed or certified by TMDB.</Text>
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -457,7 +479,7 @@ const styles = StyleSheet.create({
   resultsCount: { color: colors.muted, fontFamily: typography.modernLabelFamily, fontSize: 8, letterSpacing: 0.6 },
   resultsScroll: { flex: 1 },
   resultsContent: { paddingHorizontal: spacing.page, paddingBottom: 18 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', columnGap: 8, rowGap: 18 },
+  gridRow: { justifyContent: 'flex-start', gap: 8, marginBottom: 18 },
   loader: { marginTop: 38 },
   notice: { alignItems: 'center', paddingHorizontal: 28, paddingVertical: 42 },
   noticeTitle: { color: colors.text, fontFamily: typography.boldFamily, fontSize: 16, marginTop: 12 },

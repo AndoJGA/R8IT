@@ -117,18 +117,56 @@ function getToken() {
   return token;
 }
 
+const MAX_CACHE_ENTRIES = 150;
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const responseCache = new Map<string, { data: unknown; expiresAt: number }>();
+const inflightRequests = new Map<string, Promise<unknown>>();
+
 async function get<T>(path: string, params: Record<string, string> = {}): Promise<T> {
   const url = new URL(`${API_ROOT}${path}`);
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
-  const response = await fetch(url.toString(), {
-    headers: { Accept: 'application/json', Authorization: `Bearer ${getToken()}` },
-  });
-  if (!response.ok) {
-    if (response.status === 401) throw new Error('TMDB rejected the token. Check the TMDB read token in .env.');
-    if (response.status === 429) throw new Error('TMDB is busy. Please try again in a moment.');
-    throw new Error(`Could not reach TMDB (${response.status}). Please try again.`);
+  const cacheKey = url.toString();
+
+  const cached = responseCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    // Refresh insertion order for LRU eviction.
+    responseCache.delete(cacheKey);
+    responseCache.set(cacheKey, cached);
+    return cached.data as T;
   }
-  return response.json() as Promise<T>;
+  if (cached) {
+    responseCache.delete(cacheKey);
+  }
+
+  const inflight = inflightRequests.get(cacheKey);
+  if (inflight) {
+    return inflight as Promise<T>;
+  }
+
+  const requestPromise = (async () => {
+    const response = await fetch(cacheKey, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${getToken()}` },
+    });
+    if (!response.ok) {
+      if (response.status === 401) throw new Error('TMDB rejected the token. Check the TMDB read token in .env.');
+      if (response.status === 429) throw new Error('TMDB is busy. Please try again in a moment.');
+      throw new Error(`Could not reach TMDB (${response.status}). Please try again.`);
+    }
+    const data = (await response.json()) as T;
+    if (responseCache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = responseCache.keys().next().value;
+      if (oldestKey !== undefined) responseCache.delete(oldestKey);
+    }
+    responseCache.set(cacheKey, { data, expiresAt: Date.now() + CACHE_TTL_MS });
+    return data;
+  })();
+
+  inflightRequests.set(cacheKey, requestPromise);
+  try {
+    return await requestPromise;
+  } finally {
+    inflightRequests.delete(cacheKey);
+  }
 }
 
 export async function searchTitles(query: string) {
@@ -149,6 +187,47 @@ export async function loadDetails(item: SearchItem) {
 
 export async function loadSeason(showId: number, seasonNumber: number) {
   return get<SeasonDetails>(`/tv/${showId}/season/${seasonNumber}`, { language: 'en-US' });
+}
+
+export type EpisodeGroupSummary = {
+  id: string;
+  name: string;
+  description: string;
+  episode_count: number;
+  group_count: number;
+  type: number;
+};
+
+export type EpisodeGroupItem = {
+  id: string;
+  name: string;
+  order: number;
+  episodes: {
+    id: number;
+    name: string;
+    season_number: number;
+    episode_number: number;
+    order: number;
+  }[];
+};
+
+export type EpisodeGroupDetails = {
+  id: string;
+  name: string;
+  description: string;
+  type: number;
+  groups: EpisodeGroupItem[];
+};
+
+export async function loadEpisodeGroups(showId: number): Promise<EpisodeGroupSummary[]> {
+  const response = await get<{ results?: EpisodeGroupSummary[] }>(`/tv/${showId}/episode_groups`, {
+    language: 'en-US',
+  });
+  return response.results ?? [];
+}
+
+export async function loadEpisodeGroupDetails(groupId: string): Promise<EpisodeGroupDetails> {
+  return get<EpisodeGroupDetails>(`/tv/episode_group/${groupId}`, { language: 'en-US' });
 }
 
 export async function loadEpisode(showId: number, seasonNumber: number, episodeNumber: number) {
@@ -195,7 +274,7 @@ export async function loadGenreItems(genre: GenreSelection) {
   return discoverGenreByMedia(genre.mediaType, genre.id);
 }
 
-export function imagePath(path?: string | null, size = 'w500') {
+export function imagePath(path?: string | null, size = 'w342') {
   return path ? `${IMAGE_ROOT}/${size}${path}` : undefined;
 }
 
