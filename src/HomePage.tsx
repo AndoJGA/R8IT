@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   BackHandler,
@@ -16,10 +17,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import DetailsPage, { routeFromSearchItem, type DetailRoute } from './DetailsPage';
 import PosterCard from './PosterCard';
-import RatingModal, { type RatingTarget } from './RatingModal';
+import RatingModal, { type RatingDraft, type RatingTarget } from './RatingModal';
 import { GenreBrowsePage } from './SearchPage';
 import { movieLibraryKey, showLibraryKey, useLibrary } from './library';
 import { movieRatingKey, showRatingKey } from './rating';
+import { computeShowRollup, episodeRatingKey } from './rating';
 import {
   buildHomeRecommendations,
   getWatchlistItems,
@@ -27,7 +29,10 @@ import {
 } from './recommendations';
 import {
   displayTitle,
+  getTitleLogo,
   imagePath,
+  loadDetails,
+  loadSeason,
   yearFor,
   type Details,
   type GenreSelection,
@@ -36,6 +41,7 @@ import {
 import { colors, radius, spacing, typography } from './theme';
 
 type NavRoute = DetailRoute | { kind: 'genre'; genre: GenreSelection };
+type ContinueShow = { id: number; title: string; posterPath?: string | null; rated: number; total: number; score: number | null; nextTarget: RatingTarget };
 
 type HomePageProps = {
   isActive?: boolean;
@@ -118,12 +124,32 @@ export default function HomePage({
   const [retryCount, setRetryCount] = useState(0);
   const [greetingNonce, setGreetingNonce] = useState(0);
   const [ratingTarget, setRatingTarget] = useState<RatingTarget | null>(null);
+  const [ratingDrafts, setRatingDrafts] = useState<RatingDraft[]>([]);
+  const [continueShows, setContinueShows] = useState<ContinueShow[]>([]);
 
   const heroCardWidth = Math.max(240, width - spacing.page * 2);
   const heroCardHeight = Math.round(heroCardWidth * 1.35);
   const watchlistItems = useMemo(() => getWatchlistItems(libraryItems), [libraryItems]);
   const userName = user?.displayName?.trim() || user?.email?.split('@')[0] || '';
   const greetingText = useMemo(() => pickGreeting(userName), [userName, greetingNonce]);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem('r8it_rating_drafts_v1').then((raw) => {
+      if (!active || !raw) return;
+      try { setRatingDrafts(JSON.parse(raw) as RatingDraft[]); } catch { setRatingDrafts([]); }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const persistRatingDraft = (draft: RatingDraft | null, targetKey?: string) => {
+    setRatingDrafts((previous) => {
+      const key = draft?.target.targetKey ?? targetKey;
+      const next = draft ? [...previous.filter((item) => item.target.targetKey !== key), draft] : previous.filter((item) => item.target.targetKey !== key);
+      void AsyncStorage.setItem('r8it_rating_drafts_v1', JSON.stringify(next)).catch(() => undefined);
+      return next;
+    });
+  };
 
   const ratingsSignature = useMemo(
     () =>
@@ -133,6 +159,52 @@ export default function HomePage({
         .join('|'),
     [ratings],
   );
+
+  useEffect(() => {
+    let active = true;
+    const showIds = Array.from(new Set(Object.values(ratings)
+      .map((entry) => entry.mediaType === 'episode' || entry.mediaType === 'season' ? entry.showId : entry.mediaType === 'tv' ? entry.tmdbId : undefined)
+      .filter((id): id is number => typeof id === 'number' && id > 0)));
+    Promise.all(showIds.map(async (showId) => {
+      try {
+        const details = await loadDetails({ id: showId, media_type: 'tv' });
+        const seasons = (details.seasons ?? []).filter((season) => season.season_number > 0 && season.episode_count > 0).sort((a, b) => a.season_number - b.season_number);
+        const seasonResults = await Promise.all(seasons.map(async (season) => ({ season, details: await loadSeason(showId, season.season_number).catch(() => null) })));
+        const episodes = seasonResults.flatMap(({ season, details: seasonDetails }) => seasonDetails?.episodes.map((episode) => ({ seasonNumber: season.season_number, episode })) ?? []);
+        if (episodes.length === 0) return null;
+        const uniqueEpisodes = Array.from(new Map(episodes.map((item) => [`${item.seasonNumber}-${item.episode.episode_number}`, item])).values());
+        const next = uniqueEpisodes.find(({ seasonNumber, episode }) => !ratings[episodeRatingKey(showId, seasonNumber, episode.episode_number)]);
+        if (!next) return null;
+        const rated = uniqueEpisodes.length - uniqueEpisodes.filter(({ seasonNumber, episode }) => !ratings[episodeRatingKey(showId, seasonNumber, episode.episode_number)]).length;
+        const showRating = Object.values(ratings).find((entry) => entry.mediaType === 'tv' && entry.tmdbId === showId);
+        const isComedy = Boolean(showRating?.isComedy);
+        const episodeCode = `S${String(next.seasonNumber).padStart(2, '0')}E${String(next.episode.episode_number).padStart(2, '0')}`;
+        return {
+          id: showId,
+          title: details.name ?? showRating?.title ?? `TV show ${showId}`,
+          posterPath: details.poster_path ?? showRating?.posterPath,
+          rated,
+          total: uniqueEpisodes.length,
+          score: computeShowRollup(ratings, showId),
+          nextTarget: {
+            targetKey: episodeRatingKey(showId, next.seasonNumber, next.episode.episode_number),
+            title: next.episode.name,
+            subtitle: `${details.name ?? showRating?.title ?? 'Series'} · ${episodeCode}`,
+            mediaType: 'episode' as const,
+            tmdbId: next.episode.id,
+            showId,
+            seasonNumber: next.seasonNumber,
+            episodeNumber: next.episode.episode_number,
+            posterPath: next.episode.still_path ?? details.poster_path,
+            genres: details.genres,
+          },
+        };
+      } catch {
+        return null;
+      }
+    })).then((items) => { if (active) setContinueShows(items.filter((item) => item !== null) as ContinueShow[]); });
+    return () => { active = false; };
+  }, [ratingsSignature]);
 
   const followedSignature = useMemo(
     () =>
@@ -198,8 +270,10 @@ export default function HomePage({
       .then((result) => {
         if (!active) return;
         setHeroItems(result.heroItems);
-        setShelves(result.shelves);
         setHasPersonalizedSeeds(result.hasPersonalizedSeeds);
+        setLoading(false);
+        setError('');
+        setShelves(result.shelves);
       })
       .catch((reason: unknown) => {
         if (!active) return;
@@ -352,6 +426,11 @@ export default function HomePage({
                       </View>
 
                       <View style={styles.heroFooter}>
+                        {getTitleLogo(item) ? (
+                          <Image source={{ uri: getTitleLogo(item)!.uri }} resizeMode="contain" style={[styles.heroLogo, { aspectRatio: getTitleLogo(item)!.aspectRatio }]} />
+                        ) : (
+                          <Text numberOfLines={2} style={styles.heroTitle}>{displayTitle(item)}</Text>
+                        )}
                         {genres.length > 0 ? (
                           <View style={styles.genreRow}>
                             {genres.map((genre) => (
@@ -437,6 +516,23 @@ export default function HomePage({
           </View>
         ) : null}
 
+        {continueShows.length > 0 ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionEyebrow}>YOUR SERIES PROGRESS</Text>
+            <Text style={styles.sectionTitle}>Continue Rating</Text>
+            <View style={styles.continueGrid}>
+              {continueShows.map((show) => (
+                <Pressable key={`continue-show-${show.id}`} onPress={() => setRatingTarget(show.nextTarget)} style={styles.continueCard}>
+                  {show.posterPath ? <Image source={{ uri: imagePath(show.posterPath, 'w342') }} resizeMode="cover" style={styles.continuePoster} /> : <View style={[styles.continuePoster, styles.continuePosterFallback]}><Ionicons name="tv-outline" size={22} color={colors.muted} /></View>}
+                  <Text numberOfLines={1} style={styles.continueTitle}>{show.title}</Text>
+                  <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, (show.rated / Math.max(1, show.total)) * 100)}%` }]}><LinearGradient colors={[colors.coolText, colors.accent]} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={styles.progressGradient} /></View></View>
+                  <Text style={styles.continueMeta}>{show.rated}/{show.total} episodes · {show.score === null ? '—' : `${show.score}/100`}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ) : null}
+
         {watchlistItems.length > 0 ? (
           <View style={styles.section}>
             <Text style={styles.sectionEyebrow}>YOUR QUEUE</Text>
@@ -501,19 +597,11 @@ export default function HomePage({
                 <Text numberOfLines={1} ellipsizeMode="tail" style={styles.sectionTitle}>
                   {shelf.title}
                 </Text>
-                <FlatList
-                  data={shelf.items}
-                  keyExtractor={(item) => `${shelf.id}-${item.media_type}-${item.id}`}
-                  renderItem={({ item }) => (
-                    <PosterCard item={item} onPress={pushItemDetails} style={styles.shelfCard} />
-                  )}
-                  contentContainerStyle={styles.shelfRow}
-                  initialNumToRender={5}
-                  maxToRenderPerBatch={5}
-                  windowSize={5}
-                  removeClippedSubviews
-                  {...horizontalTouchProps}
-                />
+                <View style={styles.shelfGrid}>
+                  {shelf.items.map((item) => (
+                    <PosterCard key={`${shelf.id}-${item.media_type}-${item.id}`} item={item} onPress={pushItemDetails} style={styles.gridCard} />
+                  ))}
+                </View>
               </View>
             ))
           : null}
@@ -537,11 +625,15 @@ export default function HomePage({
       </ScrollView>
 
       <RatingModal
+        key={ratingTarget?.targetKey ?? 'rating-closed'}
         target={ratingTarget}
         existing={ratingTarget ? getRating(ratingTarget.targetKey) : undefined}
         onClose={() => setRatingTarget(null)}
+        draft={ratingTarget ? ratingDrafts.find((draft) => draft.target.targetKey === ratingTarget.targetKey) : undefined}
+        onDraftChange={(draft) => persistRatingDraft(draft, ratingTarget?.targetKey)}
         onSave={(entry) => {
           void saveRating(entry);
+          persistRatingDraft(null, entry.targetKey);
           setRatingTarget(null);
         }}
       />
@@ -678,6 +770,15 @@ const styles = StyleSheet.create({
     color: colors.accentInk,
   },
   section: { marginTop: spacing.regular, marginBottom: spacing.roomy },
+  continueGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', columnGap: 10, rowGap: spacing.regular, paddingHorizontal: spacing.page },
+  continueCard: { width: '31%', gap: 5 },
+  continuePoster: { width: '100%', aspectRatio: 0.68, borderRadius: radius.control, backgroundColor: colors.surfaceRaised },
+  continuePosterFallback: { alignItems: 'center', justifyContent: 'center' },
+  continueTitle: { color: colors.text, fontFamily: typography.boldFamily, fontSize: 12 },
+  progressTrack: { height: 4, borderRadius: 3, backgroundColor: colors.surfaceRaised, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 3, overflow: 'hidden' },
+  progressGradient: { flex: 1 },
+  continueMeta: { color: colors.muted, fontFamily: typography.labelFamily, fontSize: 8 },
   sectionEyebrow: {
     paddingHorizontal: spacing.page,
     color: colors.warmText,
@@ -693,6 +794,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
     marginBottom: spacing.regular,
   },
+  shelfGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', columnGap: 10, rowGap: spacing.regular, paddingHorizontal: spacing.page },
+  gridCard: { width: '31%' },
   shelfRow: { paddingHorizontal: spacing.page, gap: 12 },
   shelfCard: { width: 122 },
   stateBox: {

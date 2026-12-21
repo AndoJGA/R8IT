@@ -23,6 +23,7 @@ import {
   type TraitScores,
 } from './rating';
 import { colors, radius, spacing, typography } from './theme';
+import { loadDetails, loadSeason } from './search';
 
 export type RatingTarget = {
   targetKey: string;
@@ -37,11 +38,15 @@ export type RatingTarget = {
   genres?: { id?: number; name: string }[];
 };
 
+export type RatingDraft = { target: RatingTarget; traits: TraitScores; updatedAt: number };
+
 type RatingModalProps = {
   target: RatingTarget | null;
   existing?: RatingEntry;
   onClose: () => void;
   onSave: (entry: RatingEntry) => void;
+  draft?: RatingDraft;
+  onDraftChange?: (draft: RatingDraft | null) => void;
 };
 
 function sanitizeDecimalInput(raw: string): string {
@@ -68,7 +73,7 @@ function buildDrafts(isComedy: boolean, scores: TraitScores): Partial<Record<Tra
   return drafts;
 }
 
-export default function RatingModal({ target, existing, onClose, onSave }: RatingModalProps) {
+export default function RatingModal({ target, existing, onClose, onSave, draft, onDraftChange }: RatingModalProps) {
   const isComedy = isComedyGenre(target?.genres);
   const [traits, setTraits] = useState<TraitScores>(() => createInitialTraits(isComedy, existing?.traits));
   const [drafts, setDrafts] = useState<Partial<Record<TraitKey, string>>>(() =>
@@ -77,11 +82,30 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
 
   useEffect(() => {
     if (!target) return;
+    if (draft?.target.targetKey === target.targetKey) {
+      setTraits(draft.traits);
+      setDrafts(buildDrafts(isComedyGenre(target.genres), draft.traits));
+      return;
+    }
     const comedy = isComedyGenre(target.genres);
     const initial = createInitialTraits(comedy, existing?.traits);
     setTraits(initial);
     setDrafts(buildDrafts(comedy, initial));
-  }, [target, existing]);
+  }, [target?.targetKey, existing?.updatedAt]);
+
+  useEffect(() => {
+    const showId = target?.mediaType === 'tv' ? target.tmdbId : target?.showId;
+    if (!showId) return;
+    void loadDetails({ id: showId, media_type: 'tv' }).then((details) =>
+      Promise.all((details.seasons ?? [])
+        .filter((season) => season.season_number > 0 && season.episode_count > 0)
+        .map((season) => loadSeason(showId, season.season_number).catch(() => null))),
+    ).catch(() => undefined);
+  }, [target?.targetKey]);
+
+  useEffect(() => {
+    if (target) onDraftChange?.({ target, traits, updatedAt: Date.now() });
+  }, [target?.targetKey, traits]);
 
   if (!target) return null;
 
@@ -137,6 +161,7 @@ export default function RatingModal({ target, existing, onClose, onSave }: Ratin
       score: finalScore,
       updatedAt: Date.now(),
     });
+    onDraftChange?.(null);
     onClose();
   };
 

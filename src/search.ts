@@ -1,3 +1,5 @@
+import { loadCachedJson, saveCachedJson } from './offlineCache';
+
 const API_ROOT = 'https://api.themoviedb.org/3';
 const IMAGE_ROOT = 'https://image.tmdb.org/t/p';
 
@@ -19,6 +21,9 @@ export type SearchItem = {
   backdrop_path?: string | null;
   overview?: string;
   popularity?: number;
+  genre_ids?: number[];
+  origin_country?: string[];
+  original_language?: string;
 };
 
 export type Credit = {
@@ -51,6 +56,7 @@ export type LogoImage = {
   width?: number;
   height?: number;
 };
+export type PosterImage = { file_path: string; iso_639_1: string | null; vote_average: number };
 
 export type Details = SearchItem & {
   overview?: string;
@@ -66,7 +72,7 @@ export type Details = SearchItem & {
   place_of_birth?: string;
   genres?: { id: number; name: string }[];
   created_by?: Creator[];
-  images?: { logos?: LogoImage[] };
+  images?: { logos?: LogoImage[]; posters?: PosterImage[] };
   credits?: { cast?: Credit[]; crew?: Credit[] };
   combined_credits?: { cast?: Credit[]; crew?: Credit[] };
   seasons?: SeasonSummary[];
@@ -172,21 +178,39 @@ async function get<T>(path: string, params: Record<string, string> = {}): Promis
 export async function searchTitles(query: string) {
   const params = { query, include_adult: 'false', language: 'en-US', page: '1' };
   const response = await get<ResultPage>('/search/multi', params);
-  return response.results
-    .filter((item) => item.media_type === 'person' ? Boolean(item.profile_path) : Boolean(item.poster_path));
+  const candidates = response.results.filter((item) => item.media_type === 'person' ? Boolean(item.profile_path) : Boolean(item.poster_path));
+  const eligible = await Promise.all(candidates.map(isEligibleWithDetails));
+  return candidates.filter((item, index) => eligible[index]);
 }
 
 export async function loadDetails(item: SearchItem) {
+  const cacheKey = `tmdb_${item.media_type}_${item.id}_details`;
+  const cached = await loadCachedJson<Details>(cacheKey);
+  if (cached) return cached;
   const append = item.media_type === 'person' ? 'combined_credits,images' : 'credits,images';
   const details = await get<Details>(`/${item.media_type}/${item.id}`, {
     append_to_response: append,
     include_image_language: 'en,null',
   });
-  return { ...details, media_type: item.media_type };
+  const result = { ...details, media_type: item.media_type };
+  await saveCachedJson(cacheKey, result);
+  return result;
+}
+
+export function getTextlessPoster(details: Details): string | null {
+  const posters = details.images?.posters ?? [];
+  return [...posters]
+    .filter((poster) => poster.iso_639_1 === null && Boolean(poster.file_path))
+    .sort((a, b) => b.vote_average - a.vote_average)[0]?.file_path ?? null;
 }
 
 export async function loadSeason(showId: number, seasonNumber: number) {
-  return get<SeasonDetails>(`/tv/${showId}/season/${seasonNumber}`, { language: 'en-US' });
+  const cacheKey = `tmdb_tv_${showId}_season_${seasonNumber}`;
+  const cached = await loadCachedJson<SeasonDetails>(cacheKey);
+  if (cached) return cached;
+  const season = await get<SeasonDetails>(`/tv/${showId}/season/${seasonNumber}`, { language: 'en-US' });
+  await saveCachedJson(cacheKey, season);
+  return season;
 }
 
 export type EpisodeGroupSummary = {
@@ -240,16 +264,18 @@ export async function loadEpisode(showId: number, seasonNumber: number, episodeN
 export async function loadRecommendations(item: SearchItem) {
   if (item.media_type === 'person') return [];
   const response = await get<ResultPage>(`/${item.media_type}/${item.id}/recommendations`, { language: 'en-US', page: '1' });
-  return response.results
-    .filter((entry) => Boolean(entry.poster_path))
-    .map((entry) => ({ ...entry, media_type: item.media_type }));
+  const candidates = response.results.filter((entry) => Boolean(entry.poster_path)).map((entry) => ({ ...entry, media_type: item.media_type }));
+  const eligible = await Promise.all(candidates.map(isEligibleWithDetails));
+  return candidates.filter((entry, index) => eligible[index]);
 }
 
 export async function loadTrending() {
   const response = await get<ResultPage>('/trending/all/week', { language: 'en-US', page: '1' });
-  return response.results.filter(
-    (entry) => (entry.media_type === 'movie' || entry.media_type === 'tv') && Boolean(entry.poster_path),
+  const candidates = response.results.filter(
+    (entry) => (entry.media_type === 'movie' || entry.media_type === 'tv') && Boolean(entry.poster_path) && isEligibleProduction(entry),
   );
+  const eligible = await Promise.all(candidates.map(isEligibleWithDetails));
+  return candidates.filter((entry, index) => eligible[index]);
 }
 
 async function discoverGenreByMedia(mediaType: 'movie' | 'tv', genreId: number) {
@@ -260,7 +286,33 @@ async function discoverGenreByMedia(mediaType: 'movie' | 'tv', genreId: number) 
     language: 'en-US',
     page: '1',
   });
-  return response.results.filter((entry) => Boolean(entry.poster_path)).map((entry) => ({ ...entry, media_type: mediaType }));
+  return response.results.filter((entry) => Boolean(entry.poster_path) && isEligibleProduction({ ...entry, media_type: mediaType })).map((entry) => ({ ...entry, media_type: mediaType }));
+}
+
+const EXCLUDED_TV_GENRES = new Set([10764, 10767, 10763, 10766, 10768]);
+const EXCLUDED_TV_NAME = /late.?night|talk show|award|music show|music program/i;
+const excludedShowIds = new Set<number>();
+
+export function isEligibleProduction(item: SearchItem): boolean {
+  if (item.media_type === 'person') return true;
+  if (!item.poster_path) return false;
+  if (item.media_type === 'tv' && (excludedShowIds.has(item.id) || item.genre_ids?.some((id) => EXCLUDED_TV_GENRES.has(id)))) return false;
+  return !EXCLUDED_TV_NAME.test(item.name ?? item.title ?? '');
+}
+
+export async function isEligibleWithDetails(item: SearchItem): Promise<boolean> {
+  if (!isEligibleProduction(item)) return false;
+  if (item.media_type !== 'tv' || item.genre_ids) return true;
+  try {
+    const details = await get<Details>(`/tv/${item.id}`, { language: 'en-US' });
+    if (details.genres?.some((genre) => EXCLUDED_TV_GENRES.has(genre.id)) || EXCLUDED_TV_NAME.test(details.name ?? '')) {
+      excludedShowIds.add(item.id);
+      return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
 }
 
 export async function loadGenreItems(genre: GenreSelection) {
@@ -329,7 +381,7 @@ export type PersonCreditItem = {
 /** Combines everything a person worked on (cast + crew) and sorts highest to lowest rating. */
 export function getPersonAllCredits(details: Details): PersonCreditItem[] {
   const combined = [...(details.combined_credits?.cast ?? []), ...(details.combined_credits?.crew ?? [])]
-    .filter((entry) => Boolean(entry.poster_path));
+    .filter((entry) => Boolean(entry.poster_path) && isEligibleProduction(creditToSearchItem(entry)));
 
   const byMediaKey = new Map<string, { credit: Credit; roles: string[] }>();
   combined.forEach((credit) => {

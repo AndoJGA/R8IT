@@ -368,9 +368,10 @@ export function LibraryProvider({
 
   const toggleWatched = async (item: LibraryItemInput) => {
     const current = libraryItems[item.itemKey];
+    const watched = !current?.watched;
     await updateLibraryFlags(item, {
-      inWatchlist: Boolean(current?.inWatchlist),
-      watched: !current?.watched,
+      inWatchlist: watched ? false : Boolean(current?.inWatchlist),
+      watched,
     });
   };
 

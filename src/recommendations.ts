@@ -2,9 +2,11 @@ import type { FollowEntry, LibraryEntry } from './library';
 import type { RatingEntry } from './rating';
 import {
   getPersonAllCredits,
+  getTextlessPoster,
   loadDetails,
   loadRecommendations,
   loadTrending,
+  isEligibleProduction,
   type Details,
   type SearchItem,
 } from './search';
@@ -17,7 +19,18 @@ export type RecommendationShelf = {
 };
 
 const MAX_SEEDS = 3;
-const MAX_SHELF_ITEMS = 12;
+const MAX_SHELF_ITEMS = 9;
+const MIN_RECOMMENDATION_SCORE = 50;
+const MAX_FOLLOWING_ITEMS = 20;
+
+function shuffled<T>(items: T[]): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
 
 function mediaKey(mediaType: 'movie' | 'tv', id: number): string {
   return `${mediaType}-${id}`;
@@ -48,18 +61,15 @@ export function getWatchlistItems(libraryItems: Record<string, LibraryEntry>): S
 
 /** Selects up to MAX_SEEDS top-rated movies/shows to drive transparent recommendations. */
 export function getTopRatedSeeds(ratings: Record<string, RatingEntry>): RatingEntry[] {
-  return Object.values(ratings)
+  return shuffled(Object.values(ratings)
     .filter(
       (entry) =>
-        (entry.mediaType === 'movie' || entry.mediaType === 'tv') &&
+        (entry.mediaType === 'movie' || entry.mediaType === 'tv') && entry.score >= MIN_RECOMMENDATION_SCORE &&
         typeof entry.tmdbId === 'number' &&
         entry.tmdbId > 0,
     )
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return b.updatedAt - a.updatedAt;
-    })
-    .slice(0, MAX_SEEDS);
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+  ).slice(0, MAX_SEEDS);
 }
 
 /**
@@ -84,9 +94,9 @@ export async function buildHomeRecommendations(
   });
 
   const seeds = getTopRatedSeeds(ratings);
-  const topFollowed = Object.values(followedPeople)
+  const allFollowed = Object.values(followedPeople)
     .sort((a, b) => b.followedAt - a.followedAt)
-    .slice(0, 2);
+    .slice(0, 20);
 
   const seenKeys = new Set<string>(excludedKeys);
   const shelves: RecommendationShelf[] = [];
@@ -109,7 +119,7 @@ export async function buildHomeRecommendations(
         name: seed.mediaType === 'tv' ? seed.title : undefined,
       }),
     ),
-    ...topFollowed.map((person) =>
+    ...allFollowed.map((person) =>
       loadDetails({
         id: person.personId,
         media_type: 'person',
@@ -120,6 +130,7 @@ export async function buildHomeRecommendations(
 
   const seedResults = restResults.slice(0, seeds.length);
   const followedResults = restResults.slice(seeds.length);
+  let recommendationCount = 0;
 
   seedResults.forEach((result, index) => {
     if (result.status !== 'fulfilled') return;
@@ -127,12 +138,13 @@ export async function buildHomeRecommendations(
     const items = result.value as SearchItem[];
     const uniqueItems: SearchItem[] = [];
     for (const candidate of items) {
-      if (candidate.media_type !== 'movie' && candidate.media_type !== 'tv') continue;
+      if (recommendationCount >= MAX_SHELF_ITEMS) break;
+      if ((candidate.media_type !== 'movie' && candidate.media_type !== 'tv') || !isEligibleProduction(candidate)) continue;
       const key = mediaKey(candidate.media_type, candidate.id);
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
       uniqueItems.push(candidate);
-      if (uniqueItems.length >= MAX_SHELF_ITEMS) break;
+      recommendationCount += 1;
     }
 
     if (uniqueItems.length > 0) {
@@ -145,48 +157,48 @@ export async function buildHomeRecommendations(
     }
   });
 
+  const followingCandidates: Array<{ item: SearchItem; person: FollowEntry }> = [];
   followedResults.forEach((result, index) => {
     if (result.status !== 'fulfilled') return;
-    const person = topFollowed[index];
-    const details = result.value as Details;
-    const credits = getPersonAllCredits(details);
-    const uniqueItems: SearchItem[] = [];
-    for (const { item } of credits) {
-      if (item.media_type !== 'movie' && item.media_type !== 'tv') continue;
+    for (const { item } of getPersonAllCredits(result.value as Details)) {
+      if ((item.media_type !== 'movie' && item.media_type !== 'tv') || !isEligibleProduction(item)) continue;
       const key = mediaKey(item.media_type, item.id);
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      uniqueItems.push(item);
-      if (uniqueItems.length >= MAX_SHELF_ITEMS) break;
-    }
-
-    if (uniqueItems.length > 0) {
-      shelves.push({
-        id: `person-${person.personId}`,
-        eyebrow: 'FOLLOWING',
-        title: `Featuring ${person.name}`,
-        items: uniqueItems,
-      });
+      followingCandidates.push({ item: { ...item, popularity: (item.vote_average ?? 0) * 10 }, person: allFollowed[index] });
     }
   });
+  const stableFollowing = new Map<string, { item: SearchItem; person: FollowEntry }>();
+  followingCandidates.forEach((candidate) => {
+    const key = mediaKey(candidate.item.media_type as 'movie' | 'tv', candidate.item.id);
+    if (seenKeys.has(key)) return;
+    const current = stableFollowing.get(key);
+    if (!current || candidate.person.followedAt > current.person.followedAt) stableFollowing.set(key, candidate);
+  });
+  const followingSelection = Array.from(stableFollowing.entries())
+    .sort(([keyA, a], [keyB, b]) => {
+      const hash = (value: string) => Array.from(value).reduce((sum, char) => ((sum * 31) + char.charCodeAt(0)) >>> 0, 7);
+      return hash(keyA) - hash(keyB) || a.person.followedAt - b.person.followedAt;
+    })
+    .slice(0, MAX_FOLLOWING_ITEMS);
+  if (followingSelection.length) shelves.push({ id: 'following-feed', eyebrow: 'FOLLOWING', title: 'From people you follow', items: followingSelection.map(([, value]) => value.item) });
 
   const trendingPool =
     trendingResult.status === 'fulfilled'
       ? [...trendingResult.value]
       : [];
-  for (let i = trendingPool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [trendingPool[i], trendingPool[j]] = [trendingPool[j], trendingPool[i]];
-  }
-  const rawHeroItems = trendingPool.slice(0, 5);
+  const rawHeroItems = trendingPool.filter((item) => !excludedKeys.has(mediaKey(item.media_type as 'movie' | 'tv', item.id))).slice(0, 5);
 
   const heroDetailsSettled = await Promise.allSettled(
     rawHeroItems.map((item) => loadDetails(item)),
   );
   const heroItems: Details[] = rawHeroItems.map((item, index) => {
     const res = heroDetailsSettled[index];
-    return res && res.status === 'fulfilled' ? res.value : item;
+    if (!res || res.status !== 'fulfilled') return item;
+    const details = res.value;
+    const textlessPoster = getTextlessPoster(details);
+    return textlessPoster ? { ...details, poster_path: textlessPoster } : details;
   });
+
+  const randomizedShelves = shelves.map((shelf) => ({ ...shelf, items: shuffled(shelf.items) }));
 
   if (trendingResult.status === 'rejected' && shelves.length === 0) {
     throw trendingResult.reason;
@@ -194,7 +206,7 @@ export async function buildHomeRecommendations(
 
   return {
     heroItems,
-    shelves,
-    hasPersonalizedSeeds: seeds.length > 0 || topFollowed.length > 0,
+    shelves: randomizedShelves,
+    hasPersonalizedSeeds: seeds.length > 0 || allFollowed.length > 0,
   };
 }
